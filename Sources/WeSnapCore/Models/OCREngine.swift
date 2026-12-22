@@ -191,15 +191,63 @@ public final class OCREngine: @unchecked Sendable {
     }
 
     /// Runs `text_rec_zh13562_fp16_v2` on a single cropped text line image.
+    /// Wide lines whose 32px-normalized width exceeds `320px` are automatically tiled into
+    /// overlapping 320px chunks and merged cleanly so long code/prose lines stay sharp.
     public func recognizeLine(_ lineImage: CGImage) throws -> (text: String, confidence: Float) {
-        let model = try registry.model(for: .textRec)
-        let charset = try registry.ocrCharset()
-
         let w = lineImage.width
         let h = lineImage.height
         guard w > 0, h > 0 else { return ("", 0) }
 
-        let targetW = min(recWidth, max(1, Int((Double(w) * (Double(recHeight) / Double(h))).rounded())))
+        let scaledW = max(1, Int((Double(w) * (Double(recHeight) / Double(h))).rounded()))
+        if scaledW <= recWidth {
+            return try recognizeLineChunk(lineImage, targetW: scaledW)
+        }
+
+        // Split wide line into overlapping source slices that each scale to <= 320px wide.
+        let chunkSrcW = max(16, Int((Double(recWidth) * Double(h) / Double(recHeight)).rounded(.down)))
+        let overlapSrcW = max(8, Int((Double(28) * Double(h) / Double(recHeight)).rounded()))
+        let stepSrcW = max(16, chunkSrcW - overlapSrcW)
+
+        var merged = ""
+        var confSum: Float = 0
+        var chunkCount = 0
+        var x = 0
+        while x < w {
+            let cw = min(chunkSrcW, w - x)
+            let cropRect = CGRect(x: x, y: 0, width: cw, height: h)
+            if let slice = lineImage.cropping(to: cropRect) {
+                let tw = min(recWidth, max(1, Int((Double(cw) * (Double(recHeight) / Double(h))).rounded())))
+                let (part, conf) = try recognizeLineChunk(slice, targetW: tw)
+                if !part.isEmpty {
+                    merged = mergeOverlappingText(merged, part)
+                    confSum += conf
+                    chunkCount += 1
+                }
+            }
+            if x + cw >= w { break }
+            x += stepSrcW
+        }
+        return (merged, chunkCount > 0 ? confSum / Float(chunkCount) : 0)
+    }
+
+    private func mergeOverlappingText(_ left: String, _ right: String) -> String {
+        guard !left.isEmpty else { return right }
+        guard !right.isEmpty else { return left }
+        let lChars = Array(left)
+        let rChars = Array(right)
+        let maxCheck = min(8, lChars.count, rChars.count)
+        for k in stride(from: maxCheck, through: 1, by: -1) {
+            if lChars[(lChars.count - k)...].elementsEqual(rChars[..<k]) {
+                return left + String(rChars[k...])
+            }
+        }
+        return left + right
+    }
+
+    private func recognizeLineChunk(_ lineImage: CGImage, targetW: Int) throws -> (text: String, confidence: Float) {
+        let model = try registry.model(for: .textRec)
+        let charset = try registry.ocrCharset()
+
         var rgba = [UInt8](repeating: 0, count: recWidth * recHeight * 4)
         let cs = CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(

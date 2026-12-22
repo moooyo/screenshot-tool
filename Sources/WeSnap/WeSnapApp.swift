@@ -79,7 +79,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let display = try await ScreenCaptureService.captureActiveDisplay(excludingOwnPID: true)
                 let stored = UserDefaults.standard.double(forKey: "privacyConfidenceThreshold")
                 let thresh = stored > 0 ? Float(stored) : 0.45
-                let ctrl = CaptureOverlayController(display: display, privacyThreshold: thresh)
+                let ctrl = CaptureOverlayController(
+                    display: display,
+                    privacyThreshold: thresh,
+                    autoStartLongScreenshot: immediateLongScreenshotHint
+                )
                 ctrl.onFinish = { [weak self] in
                     self?.activeOverlay = nil
                 }
@@ -91,9 +95,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 self.activeOverlay = ctrl
                 ctrl.show()
-                if immediateLongScreenshotHint {
-                    // User selects the scroll area first, then clicks the Long Screenshot icon in the toolbar.
-                }
             } catch {
                 let alert = NSAlert()
                 alert.messageText = "Screen Capture Failed"

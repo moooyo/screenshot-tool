@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Observation
+import CoreGraphics
 import UniformTypeIdentifiers
 import WeSnapCore
 
@@ -9,14 +10,26 @@ import WeSnapCore
 final class LongScreenshotState {
     var frameCount: Int = 0
     var totalHeight: Int = 0
+    var lastAppendedRows: Int = 0
     var lastCorrelation: Float = 1.0
     var isCapturing: Bool = true
+    var autoScrollEnabled: Bool = false
+    var canUndo: Bool = false
+    var warningBanner: String?
+    var trimTopPx: Double = 0
+    var trimBottomPx: Double = 0
+    var showTrimControls: Bool = false
     var previewImage: NSImage?
+
+    var effectiveHeight: Int {
+        max(0, totalHeight - Int(trimTopPx.rounded()) - Int(trimBottomPx.rounded()))
+    }
 }
 
 /// Manages scrolling long-screenshot capture:
-/// 1) Click-through green frame window outlining the scroll capture region.
-/// 2) Floating SwiftUI live-preview panel beside the region with Copy / Pin / Save / Stop controls.
+/// 1) Click-through border indicator (green while healthy, amber if scrolling too fast).
+/// 2) Floating SwiftUI live-preview panel with Auto-Scroll, Undo Last Frame,
+///    Top/Bottom trim sliders, Copy / Pin / Save, and keyboard shortcuts (`Space`, `Enter`, `Esc`, `⌘Z`).
 @MainActor
 final class LongScreenshotController {
     private let display: CapturedDisplay
@@ -25,8 +38,11 @@ final class LongScreenshotController {
     private let stitcher = LongScreenshotStitcher()
 
     private let borderPanel: NSPanel
+    private let borderView: NSView
     private let previewPanel: KeyablePanel
     private var captureTask: Task<Void, Never>?
+    private var keyMonitor: Any?
+    private var consecutiveIdleAutoScrollTicks = 0
 
     var onFinish: (() -> Void)?
     var onPinImage: ((CGImage, CGRect) -> Void)?
@@ -43,7 +59,6 @@ final class LongScreenshotController {
             height: selectionRectInDisplayPoints.height
         )
 
-        // Click-through border indicator around the scrolling area
         let bp = NSPanel(
             contentRect: appKitRegion.insetBy(dx: -3, dy: -3),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -56,17 +71,17 @@ final class LongScreenshotController {
         bp.isOpaque = false
         bp.hasShadow = false
         bp.ignoresMouseEvents = true
-        let borderView = NSView(frame: CGRect(origin: .zero, size: bp.frame.size))
-        borderView.wantsLayer = true
-        borderView.layer?.borderColor = NSColor(srgbRed: 0.03, green: 0.76, blue: 0.38, alpha: 0.95).cgColor
-        borderView.layer?.borderWidth = 2.5
-        borderView.layer?.cornerRadius = 4
-        bp.contentView = borderView
+        let bv = NSView(frame: CGRect(origin: .zero, size: bp.frame.size))
+        bv.wantsLayer = true
+        bv.layer?.borderColor = NSColor(srgbRed: 0.03, green: 0.76, blue: 0.38, alpha: 0.95).cgColor
+        bv.layer?.borderWidth = 2.5
+        bv.layer?.cornerRadius = 4
+        bp.contentView = bv
         self.borderPanel = bp
+        self.borderView = bv
 
-        // Floating live-preview & controls panel beside the scroll area
-        let previewW: CGFloat = 230
-        let previewH: CGFloat = min(560, max(320, appKitRegion.height))
+        let previewW: CGFloat = 264
+        let previewH: CGFloat = min(620, max(380, appKitRegion.height))
         var px = appKitRegion.maxX + 14
         if px + previewW > sf.maxX - 10 {
             px = max(sf.minX + 10, appKitRegion.minX - previewW - 14)
@@ -91,7 +106,10 @@ final class LongScreenshotController {
     func start() {
         let view = LongScreenshotPreviewView(
             state: state,
-            onTogglePause: { [weak self] in self?.state.isCapturing.toggle() },
+            onTogglePause: { [weak self] in self?.togglePause() },
+            onToggleAutoScroll: { [weak self] in self?.toggleAutoScroll() },
+            onUndo: { [weak self] in self?.undoLastFrame() },
+            onTrimChanged: { [weak self] in self?.refreshPreviewImage() },
             onCopy: { [weak self] in self?.finishCopy() },
             onPin: { [weak self] in self?.finishPin() },
             onSave: { [weak self] in self?.finishSave() },
@@ -99,7 +117,8 @@ final class LongScreenshotController {
         )
         previewPanel.contentView = NSHostingView(rootView: view)
         borderPanel.orderFrontRegardless()
-        previewPanel.orderFrontRegardless()
+        previewPanel.makeKeyAndOrderFront(nil)
+        installKeyMonitor()
 
         let dispID = display.displayID
         let srcRect = captureRectDisplayLocal
@@ -116,31 +135,148 @@ final class LongScreenshotController {
                         excludingOwnPID: true
                     ) {
                         let step = self.stitcher.append(frame: cg)
-                        if step.accepted, let stitched = self.stitcher.makeImage() {
-                            self.state.frameCount = self.stitcher.frameCount
-                            self.state.totalHeight = step.totalHeight
-                            self.state.lastCorrelation = step.correlation
-                            self.state.previewImage = NSImage(
-                                cgImage: stitched,
-                                size: NSSize(width: stitched.width, height: stitched.height)
-                            )
-                        }
+                        self.handleStitchStep(step)
+                    }
+
+                    if self.state.autoScrollEnabled && self.state.isCapturing {
+                        self.sendSyntheticDownScroll()
                     }
                 }
-                try? await Task.sleep(nanoseconds: 220_000_000) // ~4.5 fps scroll polling
+                try? await Task.sleep(nanoseconds: 200_000_000)
             }
         }
     }
 
+    private func handleStitchStep(_ step: StitchStepResult) {
+        switch step.status {
+        case .initial, .stitched:
+            consecutiveIdleAutoScrollTicks = 0
+            state.frameCount = stitcher.frameCount
+            state.totalHeight = step.totalHeight
+            state.lastAppendedRows = step.appendedRows
+            state.lastCorrelation = step.correlation
+            state.canUndo = stitcher.canUndo
+            state.warningBanner = nil
+            setBorderColor(warning: false)
+            refreshPreviewImage()
+
+        case .scrollTooFast:
+            consecutiveIdleAutoScrollTicks = 0
+            state.warningBanner = "Scroll slightly slower to keep alignment"
+            setBorderColor(warning: true)
+
+        case .noChange:
+            if state.autoScrollEnabled {
+                consecutiveIdleAutoScrollTicks += 1
+                if consecutiveIdleAutoScrollTicks >= 6 {
+                    state.autoScrollEnabled = false
+                    state.isCapturing = false
+                    state.warningBanner = "Reached bottom — auto-scroll stopped"
+                }
+            }
+
+        case .maxHeightReached:
+            state.autoScrollEnabled = false
+            state.isCapturing = false
+            state.warningBanner = "Reached max height (\(stitcher.maxHeight)px)"
+
+        case .invalidFrame:
+            break
+        }
+    }
+
+    private func setBorderColor(warning: Bool) {
+        let color = warning
+            ? NSColor.systemOrange.withAlphaComponent(0.95)
+            : NSColor(srgbRed: 0.03, green: 0.76, blue: 0.38, alpha: 0.95)
+        borderView.layer?.borderColor = color.cgColor
+    }
+
+    private func togglePause() {
+        state.isCapturing.toggle()
+        if !state.isCapturing {
+            state.autoScrollEnabled = false
+        }
+    }
+
+    private func toggleAutoScroll() {
+        state.autoScrollEnabled.toggle()
+        consecutiveIdleAutoScrollTicks = 0
+        if state.autoScrollEnabled {
+            state.isCapturing = true
+            state.warningBanner = nil
+        }
+    }
+
+    private func undoLastFrame() {
+        if stitcher.undoLastStep() {
+            state.frameCount = stitcher.frameCount
+            state.totalHeight = stitcher.height
+            state.canUndo = stitcher.canUndo
+            state.trimTopPx = min(state.trimTopPx, Double(max(0, stitcher.height / 2)))
+            state.trimBottomPx = min(state.trimBottomPx, Double(max(0, stitcher.height / 2)))
+            state.warningBanner = "Undid last scroll step"
+            refreshPreviewImage()
+        }
+    }
+
+    private func refreshPreviewImage() {
+        if let img = makeTrimmedImage() {
+            state.previewImage = NSImage(cgImage: img, size: NSSize(width: img.width, height: img.height))
+        }
+    }
+
+    private func makeTrimmedImage() -> CGImage? {
+        stitcher.makeImage(
+            trimTopPx: Int(state.trimTopPx.rounded()),
+            trimBottomPx: Int(state.trimBottomPx.rounded())
+        )
+    }
+
+    /// Sends a gentle synthetic scroll-wheel event at the center of the capture region.
+    private func sendSyntheticDownScroll() {
+        let centerCG = CGPoint(
+            x: display.displayBounds.minX + captureRectDisplayLocal.midX,
+            y: display.displayBounds.minY + captureRectDisplayLocal.midY
+        )
+        if let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: centerCG, mouseButton: .left) {
+            move.post(tap: .cghidEventTap)
+        }
+        if let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -110, wheel2: 0, wheel3: 0) {
+            scroll.location = centerCG
+            scroll.post(tap: .cghidEventTap)
+        }
+    }
+
+    private func installKeyMonitor() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if event.keyCode == 53 { // Esc
+                self.stopAndClose(); return nil
+            }
+            if event.keyCode == 36 || event.keyCode == 76 { // Enter
+                self.finishCopy(); return nil
+            }
+            if event.keyCode == 49 && flags.isEmpty { // Space
+                self.togglePause(); return nil
+            }
+            if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "z" {
+                self.undoLastFrame(); return nil
+            }
+            return event
+        }
+    }
+
     private func finishCopy() {
-        if let img = stitcher.makeImage() {
+        if let img = makeTrimmedImage() {
             ImageUtils.copyToPasteboard(img)
         }
         stopAndClose()
     }
 
     private func finishPin() {
-        let img = stitcher.makeImage()
+        let img = makeTrimmedImage()
         let sf = display.screenFrame
         let pinW = min(captureRectDisplayLocal.width, 460)
         let pinH = img.map { min(680, pinW * CGFloat($0.height) / max(1, CGFloat($0.width))) } ?? 400
@@ -153,7 +289,8 @@ final class LongScreenshotController {
 
     private func finishSave() {
         state.isCapturing = false
-        guard let img = stitcher.makeImage() else { stopAndClose(); return }
+        state.autoScrollEnabled = false
+        guard let img = makeTrimmedImage() else { stopAndClose(); return }
         let sp = NSSavePanel()
         sp.allowedContentTypes = [.png, .jpeg]
         let f = DateFormatter()
@@ -168,6 +305,10 @@ final class LongScreenshotController {
     func stopAndClose() {
         captureTask?.cancel()
         captureTask = nil
+        if let m = keyMonitor {
+            NSEvent.removeMonitor(m)
+            keyMonitor = nil
+        }
         borderPanel.orderOut(nil)
         previewPanel.orderOut(nil)
         onFinish?()
@@ -177,6 +318,9 @@ final class LongScreenshotController {
 private struct LongScreenshotPreviewView: View {
     @Bindable var state: LongScreenshotState
     let onTogglePause: () -> Void
+    let onToggleAutoScroll: () -> Void
+    let onUndo: () -> Void
+    let onTrimChanged: () -> Void
     let onCopy: () -> Void
     let onPin: () -> Void
     let onSave: () -> Void
@@ -184,16 +328,26 @@ private struct LongScreenshotPreviewView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack {
+            HStack(spacing: 6) {
                 Circle()
-                    .fill(state.isCapturing ? Color.green : Color.orange)
+                    .fill(state.warningBanner != nil ? Color.orange : (state.isCapturing ? Color.green : Color.secondary))
                     .frame(width: 8, height: 8)
-                Text(state.isCapturing ? "Scroll Slowly..." : "Paused")
+                Text(state.autoScrollEnabled ? "Auto-Scrolling..." : (state.isCapturing ? "Scroll Slowly" : "Paused"))
                     .font(.caption.bold())
                 Spacer()
-                Text("\(state.totalHeight)px · \(state.frameCount)f")
+                Text("\(state.effectiveHeight)px · \(state.frameCount)f")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
+            }
+
+            if let warn = state.warningBanner {
+                Text(warn)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
             }
 
             ScrollViewReader { proxy in
@@ -217,9 +371,49 @@ private struct LongScreenshotPreviewView: View {
                 }
             }
 
+            // Secondary row: Auto-Scroll, Undo Last, Trim toggle
+            HStack(spacing: 6) {
+                Button(state.autoScrollEnabled ? "Stop Auto" : "Auto Scroll", action: onToggleAutoScroll)
+                    .controlSize(.small)
+                    .tint(state.autoScrollEnabled ? .orange : .blue)
+                Button("Undo", action: onUndo)
+                    .controlSize(.small)
+                    .disabled(!state.canUndo)
+                Spacer()
+                Button(state.showTrimControls ? "Hide Trim" : "Trim") {
+                    state.showTrimControls.toggle()
+                }
+                .controlSize(.small)
+            }
+
+            // Optional Top / Bottom trim sliders
+            if state.showTrimControls && state.totalHeight > 64 {
+                let maxTrim = Double(max(16, state.totalHeight / 2 - 16))
+                VStack(spacing: 4) {
+                    HStack {
+                        Text("Top -\(Int(state.trimTopPx))px")
+                            .font(.caption2.monospacedDigit())
+                            .frame(width: 68, alignment: .leading)
+                        Slider(value: $state.trimTopPx, in: 0...maxTrim, step: 4)
+                            .onChange(of: state.trimTopPx) { _, _ in onTrimChanged() }
+                    }
+                    HStack {
+                        Text("End -\(Int(state.trimBottomPx))px")
+                            .font(.caption2.monospacedDigit())
+                            .frame(width: 68, alignment: .leading)
+                        Slider(value: $state.trimBottomPx, in: 0...maxTrim, step: 4)
+                            .onChange(of: state.trimBottomPx) { _, _ in onTrimChanged() }
+                    }
+                }
+                .padding(6)
+                .background(Color.black.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+            }
+
+            // Primary action row
             HStack(spacing: 6) {
                 Button(state.isCapturing ? "Pause" : "Resume", action: onTogglePause)
                     .controlSize(.small)
+                    .help("Space")
                 Button("Pin", action: onPin)
                     .controlSize(.small)
                 Button("Save", action: onSave)
@@ -229,10 +423,12 @@ private struct LongScreenshotPreviewView: View {
                     Image(systemName: "xmark")
                 }
                 .controlSize(.small)
+                .help("Esc")
                 Button("Copy", action: onCopy)
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
                     .tint(Color(red: 0.03, green: 0.76, blue: 0.38))
+                    .help("Enter")
             }
         }
         .padding(10)

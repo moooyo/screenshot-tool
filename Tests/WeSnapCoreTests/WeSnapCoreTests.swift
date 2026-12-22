@@ -173,9 +173,52 @@ struct WeSnapCoreTests {
             let res = stitcher.append(frame: makeViewportFrame(scrollOffset: off))
             #expect(res.accepted)
         }
+        // Duplicate frame should be reported as .noChange
+        let dup = stitcher.append(frame: makeViewportFrame(scrollOffset: 420))
+        #expect(dup.status == .noChange)
+
         let expectedH = viewH + 420 // 840 px
         #expect(abs(stitcher.height - expectedH) <= 4, "Expected ~\(expectedH), got \(stitcher.height)")
-        #expect(stitcher.makeImage() != nil)
+
+        // Trim top and bottom rows cleanly
+        let trimmed = stitcher.makeImage(trimTopPx: 40, trimBottomPx: 60)
+        #expect(trimmed != nil)
+        #expect(trimmed!.height == stitcher.height - 100)
+
+        // Undo last scroll step restores height by ~140px
+        #expect(stitcher.canUndo)
+        let beforeUndoH = stitcher.height
+        #expect(stitcher.undoLastStep())
+        #expect(abs(stitcher.height - (beforeUndoH - 140)) <= 4)
+    }
+
+    @Test("OCREngine handles extra-wide text lines via overlapping chunk tiling")
+    func testOCREngineWideLineTiling() throws {
+        guard ModelRegistry.shared.availableModels()[.textRec] == true else { return }
+        let W = 1200, H = 44
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let ctx = CGContext(
+            data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        ctx.translateBy(x: 0, y: CGFloat(H)); ctx.scaleBy(x: 1, y: -1)
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        let wideText = "这是一段超宽的长文本行用于测试分块识别拼接效果 13812345678 zhangwei@company.com 结束标记XYZ"
+        (wideText as NSString).draw(
+            at: CGPoint(x: 12, y: 8),
+            withAttributes: [.font: NSFont.systemFont(ofSize: 22), .foregroundColor: NSColor.black]
+        )
+        NSGraphicsContext.restoreGraphicsState()
+        let lineCG = ctx.makeImage()!
+
+        let engine = OCREngine()
+        let (recognized, _) = try engine.recognizeLine(lineCG)
+        #expect(recognized.contains("13812345678"), "Wide line missing phone number: \(recognized)")
+        #expect(recognized.contains("zhangwei@company.com"), "Wide line missing email: \(recognized)")
+        #expect(recognized.contains("结束标记") && recognized.uppercased().contains("XYZ"), "Wide line truncated tail: \(recognized)")
     }
 
     @Test("PrivacyDetector CoreML detects avatars & nicknames accurately")

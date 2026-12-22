@@ -3,11 +3,12 @@ import CoreGraphics
 import WeSnapCore
 
 /// High-frame-rate flipped AppKit canvas handling window snapping, pixel magnifier,
-/// selection resizing, live vector/redaction drawing, and interactive privacy/OCR overlays.
+/// selection resizing, live vector/redaction drawing, drag-select OCR lines, and interactive privacy overlays.
 final class CaptureCanvasView: NSView {
     let state: CaptureSessionState
     var onSelectionChanged: (() -> Void)?
     var onDoubleClickCopy: (() -> Void)?
+    var onAutoStartLongScreenshot: (() -> Void)?
 
     private enum DragMode {
         case none
@@ -15,6 +16,7 @@ final class CaptureCanvasView: NSView {
         case movingSelection(startMouse: CGPoint, origRect: CGRect)
         case resizingSelection(handle: Handle, origRect: CGRect)
         case drawingAnnotation
+        case marqueeSelectingOCR(origin: CGPoint, additive: Bool)
     }
 
     private enum Handle: CaseIterable {
@@ -25,6 +27,7 @@ final class CaptureCanvasView: NSView {
     private var mouseLocation: CGPoint = .zero
     private var isMouseInside: Bool = false
     private var activeDraftAnnotation: AnnotationItem?
+    private var ocrMarqueeRect: CGRect?
     private var activeTextField: NSTextField?
     private var activeTextOriginPx: CGPoint = .zero
     private var trackingAreaRef: NSTrackingArea?
@@ -98,11 +101,6 @@ final class CaptureCanvasView: NSView {
         let pt = convert(event.locationInWindow, from: nil)
         mouseLocation = pt
 
-        if event.clickCount == 2, let sel = state.selectionRect, sel.contains(pt), state.activeTool == .none {
-            onDoubleClickCopy?()
-            return
-        }
-
         if !state.isSelectionConfirmed {
             dragMode = .creatingSelection(origin: pt)
             state.selectionRect = CGRect(origin: pt, size: .zero)
@@ -112,21 +110,30 @@ final class CaptureCanvasView: NSView {
 
         guard let sel = state.selectionRect else { return }
 
-        // Check OCR line toggle when OCR overlay is visible
-        if let ocr = state.ocrResult, sel.contains(pt) {
+        // OCR interactive mode: double-click copies single line, click toggles line, drag marquee-selects multiple lines!
+        if let ocr = state.ocrResult, state.activeTool == .none, sel.contains(pt) {
             let px = toSelectionPixelPoint(pt, selection: sel)
-            if let hit = ocr.lines.first(where: { $0.rect.insetBy(dx: -3, dy: -3).contains(px) }) {
-                if state.selectedOCRLineIDs.contains(hit.id) {
-                    state.selectedOCRLineIDs.remove(hit.id)
-                } else {
-                    state.selectedOCRLineIDs.insert(hit.id)
-                }
+            if event.clickCount == 2,
+               let hit = ocr.lines.first(where: { $0.rect.insetBy(dx: -4, dy: -4).contains(px) }) {
+                ImageUtils.copyTextToPasteboard(hit.text)
+                state.selectedOCRLineIDs = [hit.id]
+                state.statusMessage = "Copied line: \(hit.text.prefix(36))"
                 needsDisplay = true
                 return
             }
+            let additive = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
+            dragMode = .marqueeSelectingOCR(origin: pt, additive: additive)
+            ocrMarqueeRect = CGRect(origin: pt, size: .zero)
+            needsDisplay = true
+            return
         }
 
-        // Check interactive PrivacyRegion toggle when no drawing tool is active
+        if event.clickCount == 2, sel.contains(pt), state.activeTool == .none {
+            onDoubleClickCopy?()
+            return
+        }
+
+        // Interactive PrivacyRegion toggle when no drawing tool is active
         if state.activeTool == .none, state.privacyActive, sel.contains(pt) {
             let px = toSelectionPixelPoint(pt, selection: sel)
             if state.togglePrivacyRegion(at: px) {
@@ -135,7 +142,7 @@ final class CaptureCanvasView: NSView {
             }
         }
 
-        // Check resize handles first
+        // Resize handles
         if let handle = hitTestHandle(at: pt, selection: sel) {
             dragMode = .resizingSelection(handle: handle, origRect: sel)
             return
@@ -216,6 +223,28 @@ final class CaptureCanvasView: NSView {
             onSelectionChanged?()
             needsDisplay = true
 
+        case .marqueeSelectingOCR(let origin, let additive):
+            guard let sel = state.selectionRect else { return }
+            let clamped = CGPoint(x: max(sel.minX, min(sel.maxX, pt.x)), y: max(sel.minY, min(sel.maxY, pt.y)))
+            let rect = CGRect(
+                x: min(origin.x, clamped.x),
+                y: min(origin.y, clamped.y),
+                width: abs(clamped.x - origin.x),
+                height: abs(clamped.y - origin.y)
+            )
+            ocrMarqueeRect = rect
+            if rect.width >= 6 || rect.height >= 6 {
+                let s = state.display.scaleFactor
+                let rectPx = CGRect(
+                    x: (rect.minX - sel.minX) * s,
+                    y: (rect.minY - sel.minY) * s,
+                    width: rect.width * s,
+                    height: rect.height * s
+                )
+                state.selectOCRLines(inSelectionPixelRect: rectPx, additive: additive)
+            }
+            needsDisplay = true
+
         case .drawingAnnotation:
             guard let sel = state.selectionRect, var draft = activeDraftAnnotation else { return }
             let clamped = CGPoint(
@@ -227,7 +256,6 @@ final class CaptureCanvasView: NSView {
             if draft.tool == .pen || draft.tool == .highlighter || (draft.tool.isRedactionTool && !event.modifierFlags.contains(.shift)) {
                 draft.points.append(px)
             } else if draft.tool.isRedactionTool {
-                // Holding Shift draws a clean rectangular redaction block instead of freehand brush!
                 draft.points.removeAll()
             }
             activeDraftAnnotation = draft
@@ -248,7 +276,6 @@ final class CaptureCanvasView: NSView {
                 state.isSelectionConfirmed = true
                 state.refreshPreview()
             } else if let win = state.hoveredWindow {
-                // Single click snaps directly to hovered window!
                 state.selectionRect = win.frame
                 state.isSelectionConfirmed = true
                 state.refreshPreview()
@@ -256,6 +283,29 @@ final class CaptureCanvasView: NSView {
                 state.selectionRect = nil
             }
             onSelectionChanged?()
+            if state.isSelectionConfirmed && state.autoStartLongScreenshot {
+                dragMode = .none
+                onAutoStartLongScreenshot?()
+                return
+            }
+
+        case .marqueeSelectingOCR(let origin, _):
+            if let sel = state.selectionRect,
+               let rect = ocrMarqueeRect,
+               rect.width < 6 && rect.height < 6,
+               let ocr = state.ocrResult {
+                // Single click toggles individual OCR line
+                let px = toSelectionPixelPoint(origin, selection: sel)
+                if let hit = ocr.lines.first(where: { $0.rect.insetBy(dx: -4, dy: -4).contains(px) }) {
+                    if state.selectedOCRLineIDs.contains(hit.id) {
+                        state.selectedOCRLineIDs.remove(hit.id)
+                    } else {
+                        state.selectedOCRLineIDs.insert(hit.id)
+                    }
+                    state.statusMessage = "Selected \(state.selectedOCRLineIDs.count)/\(ocr.lines.count) OCR lines (⌘C to copy)"
+                }
+            }
+            ocrMarqueeRect = nil
 
         case .drawingAnnotation:
             if let draft = activeDraftAnnotation {
@@ -282,7 +332,7 @@ final class CaptureCanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
 
-        // 1. Base frozen screenshot (draw unflipped into flipped view)
+        // 1. Base frozen screenshot
         drawCGImage(state.display.image, in: bounds, ctx: ctx)
 
         // 2. Dimming scrim
@@ -300,18 +350,22 @@ final class CaptureCanvasView: NSView {
         }
         ctx.restoreGState()
 
-        // 3. Rendered selection preview (with mosaic/blur/solid/annotations baked cleanly)
+        // Top mode banner when launched directly in Long Screenshot mode
+        if state.autoStartLongScreenshot && !state.isSelectionConfirmed {
+            drawTopGuideBanner("Scrolling Long Screenshot — drag or click a window to start", ctx: ctx)
+        }
+
+        // 3. Rendered selection preview
         if let sel = state.selectionRect, sel.width >= 2, sel.height >= 2 {
             if let preview = state.renderedSelectionPreview {
                 drawCGImage(preview, in: sel, ctx: ctx)
             }
 
-            // Live in-progress stroke overlay
             if let draft = activeDraftAnnotation {
                 drawDraftAnnotation(draft, inSelection: sel, ctx: ctx)
             }
 
-            // Interactive PrivacyRegion boxes (dashed green = masked, gray = skipped)
+            // Interactive PrivacyRegion boxes
             if state.privacyActive {
                 let s = state.display.scaleFactor
                 for reg in state.privacyRegions {
@@ -346,14 +400,26 @@ final class CaptureCanvasView: NSView {
                     let isSelected = state.selectedOCRLineIDs.contains(line.id)
                     ctx.saveGState()
                     ctx.setFillColor(
-                        (isSelected ? NSColor.systemBlue.withAlphaComponent(0.24) : NSColor.white.withAlphaComponent(0.10)).cgColor
+                        (isSelected ? NSColor.systemBlue.withAlphaComponent(0.26) : NSColor.white.withAlphaComponent(0.08)).cgColor
                     )
                     ctx.fill(r)
                     ctx.setStrokeColor(
-                        (isSelected ? NSColor.systemBlue.withAlphaComponent(0.85) : NSColor.white.withAlphaComponent(0.5)).cgColor
+                        (isSelected ? NSColor.systemBlue.withAlphaComponent(0.9) : NSColor.white.withAlphaComponent(0.45)).cgColor
                     )
-                    ctx.setLineWidth(1.0)
+                    ctx.setLineWidth(isSelected ? 1.4 : 0.8)
                     ctx.stroke(r)
+                    ctx.restoreGState()
+                }
+
+                // Active drag-selection marquee box
+                if let mq = ocrMarqueeRect, mq.width >= 4 || mq.height >= 4 {
+                    ctx.saveGState()
+                    ctx.setFillColor(NSColor.systemBlue.withAlphaComponent(0.14).cgColor)
+                    ctx.fill(mq)
+                    ctx.setStrokeColor(NSColor.systemBlue.withAlphaComponent(0.95).cgColor)
+                    ctx.setLineWidth(1.2)
+                    ctx.setLineDash(phase: 0, lengths: [4, 3])
+                    ctx.stroke(mq)
                     ctx.restoreGState()
                 }
             }
@@ -376,10 +442,8 @@ final class CaptureCanvasView: NSView {
                 }
             }
 
-            // Selection border + resize handles + pixel size badge
             drawSelectionChrome(sel, confirmed: state.isSelectionConfirmed, ctx: ctx)
         } else if let win = state.hoveredWindow {
-            // Hovered window snap highlight
             ctx.saveGState()
             ctx.setStrokeColor(NSColor(srgbRed: 0.03, green: 0.76, blue: 0.38, alpha: 0.95).cgColor)
             ctx.setLineWidth(2.5)
@@ -388,10 +452,28 @@ final class CaptureCanvasView: NSView {
             drawSizeBadge(for: win.frame, labelPrefix: win.ownerName.isEmpty ? nil : win.ownerName, ctx: ctx)
         }
 
-        // 4. Pixel magnifier loupe when choosing or creating selection
+        // 4. Pixel magnifier loupe
         if isMouseInside && (!state.isSelectionConfirmed || isCreatingSelection) {
             drawMagnifier(at: mouseLocation, ctx: ctx)
         }
+    }
+
+    private func drawTopGuideBanner(_ text: String, ctx: CGContext) {
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+            .foregroundColor: NSColor.white,
+        ]
+        let sz = (text as NSString).size(withAttributes: attrs)
+        let padX: CGFloat = 14, padY: CGFloat = 7
+        let w = sz.width + padX * 2
+        let h = sz.height + padY * 2
+        let r = CGRect(x: (bounds.width - w) / 2, y: 42, width: w, height: h)
+        ctx.saveGState()
+        ctx.setFillColor(NSColor(srgbRed: 0.03, green: 0.76, blue: 0.38, alpha: 0.92).cgColor)
+        ctx.addPath(CGPath(roundedRect: r, cornerWidth: h / 2, cornerHeight: h / 2, transform: nil))
+        ctx.fillPath()
+        ctx.restoreGState()
+        (text as NSString).draw(at: CGPoint(x: r.minX + padX, y: r.minY + padY), withAttributes: attrs)
     }
 
     private var isCreatingSelection: Bool {
@@ -504,8 +586,7 @@ final class CaptureCanvasView: NSView {
         let bg = CGRect(x: bx, y: by, width: sz.width + padX * 2, height: sz.height + padY * 2)
         ctx.saveGState()
         ctx.setFillColor(NSColor.black.withAlphaComponent(0.72).cgColor)
-        let pill = CGPath(roundedRect: bg, cornerWidth: 5, cornerHeight: 5, transform: nil)
-        ctx.addPath(pill)
+        ctx.addPath(CGPath(roundedRect: bg, cornerWidth: 5, cornerHeight: 5, transform: nil))
         ctx.fillPath()
         ctx.restoreGState()
         (text as NSString).draw(at: CGPoint(x: bx + padX, y: by + padY), withAttributes: attrs)
@@ -513,7 +594,7 @@ final class CaptureCanvasView: NSView {
 
     private func drawMagnifier(at pt: CGPoint, ctx: CGContext) {
         let loupeSize: CGFloat = 110
-        let samplePixels = 11 // 11x11 source pixels
+        let samplePixels = 11
         let s = state.display.scaleFactor
         let pxX = Int((pt.x * s).rounded())
         let pxY = Int((pt.y * s).rounded())
@@ -540,7 +621,6 @@ final class CaptureCanvasView: NSView {
         ctx.fill(CGRect(x: lx - 1, y: ly - 1, width: loupeSize + 2, height: loupeSize + 26))
         drawCGImage(sample, in: box, ctx: ctx)
 
-        // Crosshair
         let midX = box.midX
         let midY = box.midY
         ctx.setStrokeColor(NSColor(srgbRed: 0.03, green: 0.76, blue: 0.38, alpha: 0.9).cgColor)

@@ -16,8 +16,12 @@ final class CaptureOverlayController: NSObject {
     var onPinImage: ((CGImage, CGRect) -> Void)?
     var onStartLongScreenshot: ((CapturedDisplay, CGRect) -> Void)?
 
-    init(display: CapturedDisplay, privacyThreshold: Float = 0.45) {
-        self.state = CaptureSessionState(display: display, privacyThreshold: privacyThreshold)
+    init(display: CapturedDisplay, privacyThreshold: Float = 0.45, autoStartLongScreenshot: Bool = false) {
+        self.state = CaptureSessionState(
+            display: display,
+            privacyThreshold: privacyThreshold,
+            autoStartLongScreenshot: autoStartLongScreenshot
+        )
 
         let p = KeyablePanel(
             contentRect: display.screenFrame,
@@ -45,6 +49,9 @@ final class CaptureOverlayController: NSObject {
         }
         canvas.onDoubleClickCopy = { [weak self] in
             self?.copyAndClose()
+        }
+        canvas.onAutoStartLongScreenshot = { [weak self] in
+            self?.switchToLongScreenshot()
         }
 
         let toolbarView = FloatingToolbarView(
@@ -180,7 +187,19 @@ final class CaptureOverlayController: NSObject {
             }
             if flags == .command {
                 switch event.charactersIgnoringModifiers?.lowercased() {
+                case "a":
+                    if let ocr = self.state.ocrResult {
+                        self.state.selectedOCRLineIDs = Set(ocr.lines.map(\.id))
+                        self.state.statusMessage = "Selected all \(ocr.lines.count) OCR lines"
+                        self.canvasView.needsDisplay = true
+                        return nil
+                    }
                 case "c":
+                    if self.state.ocrResult != nil, let txt = self.state.selectedOCRText() {
+                        ImageUtils.copyTextToPasteboard(txt)
+                        self.state.statusMessage = "Copied \(self.state.selectedOCRLineIDs.count) OCR line(s) to clipboard"
+                        return nil
+                    }
                     if self.state.isSelectionConfirmed {
                         self.copyAndClose()
                         return nil

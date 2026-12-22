@@ -2,20 +2,43 @@ import Foundation
 import CoreGraphics
 import Accelerate
 
+public enum StitchStatus: Sendable, Equatable {
+    case initial
+    case stitched
+    case noChange
+    case scrollTooFast
+    case maxHeightReached
+    case invalidFrame
+}
+
 public struct StitchStepResult: Sendable {
+    public let status: StitchStatus
     public let appendedRows: Int
     public let totalHeight: Int
     public let correlation: Float
-    public let accepted: Bool
+    public var accepted: Bool { status == .initial || status == .stitched }
 }
 
 /// Pure Swift + Accelerate scrolling long-screenshot stitcher.
 /// Automatically excludes fixed top headers and bottom footers by detecting static rows
-/// between frames, then aligns scrolling content via normalized cross-correlation (NCC).
+/// between frames, aligns scrolling content via normalized cross-correlation (NCC),
+/// distinguishes idle frames from too-fast scrolling, and supports undo & top/bottom trimming.
 public final class LongScreenshotStitcher {
     public private(set) var width: Int = 0
     public private(set) var height: Int = 0
     public private(set) var frameCount: Int = 0
+    public var canUndo: Bool { !undoStack.isEmpty }
+
+    private struct UndoSnapshot {
+        let canvasByteCount: Int
+        let height: Int
+        let frameCount: Int
+        let lastFrameRGBA: [UInt8]
+        let lastFrameGray: [Float]
+        let staticHeaderRows: Int
+        let staticFooterRows: Int
+        let pendingFooterRGBA: [UInt8]
+    }
 
     private var canvasRGBA: [UInt8] = []
     private var lastFrameRGBA: [UInt8] = []
@@ -24,6 +47,8 @@ public final class LongScreenshotStitcher {
     private var staticHeaderRows: Int = 0
     private var staticFooterRows: Int = 0
     private var pendingFooterRGBA: [UInt8] = []
+    private var undoStack: [UndoSnapshot] = []
+    private let maxUndoSteps = 20
 
     /// Maximum output height safeguard (~16,384 px).
     public let maxHeight: Int
@@ -43,6 +68,30 @@ public final class LongScreenshotStitcher {
         staticHeaderRows = 0
         staticFooterRows = 0
         pendingFooterRGBA.removeAll()
+        undoStack.removeAll()
+    }
+
+    /// Reverts the most recently stitched scroll step.
+    @discardableResult
+    public func undoLastStep() -> Bool {
+        guard let snap = undoStack.popLast() else { return false }
+        if canvasRGBA.count > snap.canvasByteCount {
+            canvasRGBA.removeSubrange(snap.canvasByteCount..<canvasRGBA.count)
+        }
+        // Re-attach previous pending footer if canvas was trimmed during the reverted step.
+        let bytesPerRow = width * 4
+        let expectedBytes = snap.height * bytesPerRow
+        if canvasRGBA.count < expectedBytes && !snap.pendingFooterRGBA.isEmpty {
+            canvasRGBA.append(contentsOf: snap.pendingFooterRGBA)
+        }
+        height = snap.height
+        frameCount = snap.frameCount
+        lastFrameRGBA = snap.lastFrameRGBA
+        lastFrameGray = snap.lastFrameGray
+        staticHeaderRows = snap.staticHeaderRows
+        staticFooterRows = snap.staticFooterRows
+        pendingFooterRGBA = snap.pendingFooterRGBA
+        return true
     }
 
     /// Appends a newly captured frame (must match initial frame width).
@@ -50,7 +99,7 @@ public final class LongScreenshotStitcher {
         let w = cgImage.width
         let h = cgImage.height
         guard w >= 16, h >= 16, let rgba = ImageUtils.renderRGBA(cgImage: cgImage, width: w, height: h) else {
-            return StitchStepResult(appendedRows: 0, totalHeight: height, correlation: 0, accepted: false)
+            return StitchStepResult(status: .invalidFrame, appendedRows: 0, totalHeight: height, correlation: 0)
         }
 
         let gray = makeDownsampledGray(rgba: rgba, width: w, height: h)
@@ -63,31 +112,31 @@ public final class LongScreenshotStitcher {
             lastFrameRGBA = rgba
             lastFrameGray = gray
             lastFrameHeight = h
-            return StitchStepResult(appendedRows: h, totalHeight: h, correlation: 1.0, accepted: true)
+            return StitchStepResult(status: .initial, appendedRows: h, totalHeight: h, correlation: 1.0)
         }
 
         guard w == width, h == lastFrameHeight else {
-            return StitchStepResult(appendedRows: 0, totalHeight: height, correlation: 0, accepted: false)
-        }
-
-        // Detect static header/footer rows (fixed app bars / input bars that did not scroll).
-        let (hdr, ftr) = detectStaticMargins(prev: lastFrameGray, curr: gray, width: downsampleWidth(w), height: h)
-        if frameCount == 1 {
-            staticHeaderRows = hdr
-            staticFooterRows = ftr
-        } else {
-            staticHeaderRows = min(staticHeaderRows, hdr)
-            staticFooterRows = min(staticFooterRows, ftr)
-        }
-
-        let scrollTop = min(staticHeaderRows, h / 3)
-        let scrollBottom = max(scrollTop + 24, h - min(staticFooterRows, h / 3))
-        let scrollH = scrollBottom - scrollTop
-        guard scrollH >= 24 else {
-            return StitchStepResult(appendedRows: 0, totalHeight: height, correlation: 0, accepted: false)
+            return StitchStepResult(status: .invalidFrame, appendedRows: 0, totalHeight: height, correlation: 0)
         }
 
         let dsW = downsampleWidth(w)
+        let overallDiff = meanAbsDiff(lastFrameGray, gray)
+        if overallDiff < 1.2 {
+            return StitchStepResult(status: .noChange, appendedRows: 0, totalHeight: height, correlation: 1.0)
+        }
+
+        // Detect static header/footer rows (fixed app bars / input bars that did not scroll).
+        let (hdr, ftr) = detectStaticMargins(prev: lastFrameGray, curr: gray, width: dsW, height: h)
+        let effHeader = frameCount == 1 ? hdr : min(staticHeaderRows, hdr)
+        let effFooter = frameCount == 1 ? ftr : min(staticFooterRows, ftr)
+
+        let scrollTop = min(effHeader, h / 3)
+        let scrollBottom = max(scrollTop + 24, h - min(effFooter, h / 3))
+        let scrollH = scrollBottom - scrollTop
+        guard scrollH >= 24 else {
+            return StitchStepResult(status: .noChange, appendedRows: 0, totalHeight: height, correlation: 0)
+        }
+
         let (bestDy, bestScore) = findBestVerticalShift(
             prev: lastFrameGray,
             curr: gray,
@@ -96,16 +145,48 @@ public final class LongScreenshotStitcher {
             scrollBottom: scrollBottom
         )
 
-        // Ignore duplicate/no-scroll frames or low-confidence mismatches.
-        guard bestDy >= 4, bestScore >= 0.80, height + bestDy <= maxHeight else {
-            return StitchStepResult(appendedRows: 0, totalHeight: height, correlation: bestScore, accepted: false)
+        if bestDy < 4 {
+            return StitchStepResult(status: .noChange, appendedRows: 0, totalHeight: height, correlation: bestScore)
+        }
+        if bestScore < 0.78 {
+            return StitchStepResult(status: .scrollTooFast, appendedRows: 0, totalHeight: height, correlation: bestScore)
+        }
+        if height + bestDy > maxHeight {
+            return StitchStepResult(status: .maxHeightReached, appendedRows: 0, totalHeight: height, correlation: bestScore)
         }
 
-        // Trim previously appended static footer before appending the new scroll slice.
+        // Save undo snapshot before mutating canvas.
         let bytesPerRow = width * 4
-        if staticFooterRows > 0 && height > staticFooterRows {
-            canvasRGBA.removeLast(staticFooterRows * bytesPerRow)
-            height -= staticFooterRows
+        let prevFooterBytes = (frameCount > 1 ? staticFooterRows : 0) * bytesPerRow
+        let snap = UndoSnapshot(
+            canvasByteCount: max(0, canvasRGBA.count - prevFooterBytes),
+            height: height,
+            frameCount: frameCount,
+            lastFrameRGBA: lastFrameRGBA,
+            lastFrameGray: lastFrameGray,
+            staticHeaderRows: staticHeaderRows,
+            staticFooterRows: staticFooterRows,
+            pendingFooterRGBA: pendingFooterRGBA
+        )
+        undoStack.append(snap)
+        if undoStack.count > maxUndoSteps { undoStack.removeFirst() }
+
+        // Trim previously appended static footer before appending the new scroll slice.
+        if frameCount == 1 {
+            staticHeaderRows = hdr
+            staticFooterRows = ftr
+            if staticFooterRows > 0 && height > staticFooterRows {
+                canvasRGBA.removeLast(staticFooterRows * bytesPerRow)
+                height -= staticFooterRows
+            }
+        } else {
+            let oldFooter = staticFooterRows
+            staticHeaderRows = effHeader
+            staticFooterRows = effFooter
+            if oldFooter > 0 && height > oldFooter {
+                canvasRGBA.removeLast(oldFooter * bytesPerRow)
+                height -= oldFooter
+            }
         }
 
         // Append newly revealed rows [scrollBottom - bestDy ..< scrollBottom] from current frame.
@@ -126,25 +207,35 @@ public final class LongScreenshotStitcher {
             pendingFooterRGBA = Array(rgba[ftrStart..<ftrEnd])
             canvasRGBA.append(contentsOf: pendingFooterRGBA)
             height += staticFooterRows
+        } else {
+            pendingFooterRGBA.removeAll()
         }
 
         lastFrameRGBA = rgba
         lastFrameGray = gray
         frameCount += 1
-        return StitchStepResult(appendedRows: appended, totalHeight: height, correlation: bestScore, accepted: true)
+        return StitchStepResult(status: .stitched, appendedRows: appended, totalHeight: height, correlation: bestScore)
     }
 
-    /// Exports the current stitched RGBA canvas as a `CGImage`.
-    public func makeImage() -> CGImage? {
+    /// Exports the current stitched RGBA canvas as a `CGImage`, optionally trimming rows from top and bottom.
+    public func makeImage(trimTopPx: Int = 0, trimBottomPx: Int = 0) -> CGImage? {
         guard width > 0, height > 0, canvasRGBA.count == width * height * 4 else { return nil }
-        let data = Data(canvasRGBA)
+        let safeTop = max(0, min(height - 16, trimTopPx))
+        let safeBot = max(0, min(height - safeTop - 16, trimBottomPx))
+        let outH = height - safeTop - safeBot
+        guard outH >= 16 else { return nil }
+
+        let bytesPerRow = width * 4
+        let startByte = safeTop * bytesPerRow
+        let endByte = (safeTop + outH) * bytesPerRow
+        let data = Data(canvasRGBA[startByte..<endByte])
         guard let provider = CGDataProvider(data: data as CFData) else { return nil }
         return CGImage(
             width: width,
-            height: height,
+            height: outH,
             bitsPerComponent: 8,
             bitsPerPixel: 32,
-            bytesPerRow: width * 4,
+            bytesPerRow: bytesPerRow,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
             provider: provider,
@@ -158,7 +249,18 @@ public final class LongScreenshotStitcher {
         min(w, 160)
     }
 
-    /// Horizontal downsampling to <=160 columns of luminance floats (keeping full vertical resolution!).
+    private func meanAbsDiff(_ a: [Float], _ b: [Float]) -> Float {
+        guard a.count == b.count, !a.isEmpty else { return 255 }
+        var diff = [Float](repeating: 0, count: a.count)
+        vDSP_vsub(b, 1, a, 1, &diff, 1, vDSP_Length(a.count))
+        var absDiff = [Float](repeating: 0, count: a.count)
+        vDSP_vabs(diff, 1, &absDiff, 1, vDSP_Length(a.count))
+        var mean: Float = 0
+        vDSP_meanv(absDiff, 1, &mean, vDSP_Length(a.count))
+        return mean
+    }
+
+    /// Horizontal downsampling to <=160 columns of luminance floats (keeping full vertical resolution).
     private func makeDownsampledGray(rgba: [UInt8], width: Int, height: Int) -> [Float] {
         let dsW = downsampleWidth(width)
         var out = [Float](repeating: 0, count: dsW * height)
@@ -189,7 +291,6 @@ public final class LongScreenshotStitcher {
         while top < h / 3 && rowDiff(top) < 1.5 { top += 1 }
         var bot = 0
         while bot < h / 3 && rowDiff(h - 1 - bot) < 1.5 { bot += 1 }
-        // If entire frame is identical, treat margins as 0 (no scroll occurred).
         if top + bot >= h - 8 { return (0, 0) }
         return (top, bot)
     }
@@ -207,11 +308,9 @@ public final class LongScreenshotStitcher {
         let maxDy = scrollH - templateH - 2
         guard maxDy >= 4 else { return (0, 0) }
 
-        // Anchor template near bottom of `prev`'s scrollable zone: [anchorY ..< anchorY + templateH].
         let anchorY = scrollBottom - templateH
         let count = templateH * dsW
 
-        // Prepare zero-mean template vector.
         var tmpl = Array(prev[(anchorY * dsW)..<((anchorY + templateH) * dsW)])
         var tmplMean: Float = 0
         vDSP_meanv(tmpl, 1, &tmplMean, vDSP_Length(count))
@@ -240,7 +339,6 @@ public final class LongScreenshotStitcher {
             return dot / (tmplNorm * cNorm)
         }
 
-        // Coarse pass (step 4 px)
         var coarseDy = 0
         var coarseBest: Float = -1
         var dy = 4
@@ -253,7 +351,6 @@ public final class LongScreenshotStitcher {
             dy += 4
         }
 
-        // Fine pass around coarse peak (±5 px at 1 px precision)
         var bestDy = coarseDy
         var bestScore = coarseBest
         let lo = max(1, coarseDy - 5)

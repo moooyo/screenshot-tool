@@ -25,10 +25,9 @@ struct FloatingToolbarView: View {
 
                 Divider().frame(height: 18).padding(.horizontal, 2)
 
-                // Smart AI capabilities (WeChat CoreML models)
                 actionIcon(
                     icon: "eye.slash.fill",
-                    tooltip: "Auto Privacy Mosaic (PrivacyDetectV8)",
+                    tooltip: "Auto Privacy Mosaic (M)",
                     isActive: state.privacyActive,
                     isLoading: state.isRunningPrivacy,
                     tint: .green
@@ -39,7 +38,7 @@ struct FloatingToolbarView: View {
 
                 actionIcon(
                     icon: "text.viewfinder",
-                    tooltip: "Offline Chinese/English OCR",
+                    tooltip: "Offline Chinese/English OCR (O)",
                     isActive: state.ocrResult != nil,
                     isLoading: state.isRunningOCR,
                     tint: .blue
@@ -71,7 +70,6 @@ struct FloatingToolbarView: View {
 
                 Divider().frame(height: 18).padding(.horizontal, 2)
 
-                // Undo / Redo
                 Button(action: { state.undo(); onNeedsRedraw() }) {
                     Image(systemName: "arrow.uturn.backward")
                         .frame(width: 26, height: 26)
@@ -90,7 +88,6 @@ struct FloatingToolbarView: View {
 
                 Divider().frame(height: 18).padding(.horizontal, 2)
 
-                // Pin / Save / Cancel / Copy
                 Button(action: onPin) {
                     Image(systemName: "pin.fill")
                         .frame(width: 26, height: 26)
@@ -121,7 +118,7 @@ struct FloatingToolbarView: View {
                         .background(Color(red: 0.03, green: 0.76, blue: 0.38), in: RoundedRectangle(cornerRadius: 6))
                 }
                 .buttonStyle(.plain)
-                .help("Copy to Clipboard (Enter)")
+                .help("Copy Screenshot (Enter)")
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
@@ -129,7 +126,7 @@ struct FloatingToolbarView: View {
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.18), lineWidth: 1))
             .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
 
-            // Secondary contextual options bar (Stroke/Color or Privacy options)
+            // Secondary contextual options bar
             if state.activeTool != .none || state.privacyActive {
                 HStack(spacing: 10) {
                     if state.activeTool != .none {
@@ -185,7 +182,6 @@ struct FloatingToolbarView: View {
                             onNeedsRedraw()
                         }
 
-                        // Quick category toggles
                         privacyCategoryPill(.avatar, label: "Avatar")
                         privacyCategoryPill(.nickname, label: "Nickname")
                         privacyCategoryPill(.chatText, label: "Text")
@@ -231,52 +227,111 @@ struct FloatingToolbarView: View {
                     }
                 }
                 .padding(8)
-                .frame(maxWidth: 520)
+                .frame(maxWidth: 560)
                 .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.45), lineWidth: 1))
             }
 
-            // OCR selectable text panel
+            // Interactive OCR panel (Paragraphs / Lines mode + Drag Select + One-Click Mask)
             if let ocr = state.ocrResult, !ocr.lines.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Offline OCR (\(state.selectedOCRLineIDs.count)/\(ocr.lines.count) lines selected)")
+                    HStack(spacing: 6) {
+                        Text("OCR \(state.selectedOCRLineIDs.count)/\(ocr.lines.count)")
                             .font(.caption.bold())
+
+                        Picker("Mode", selection: $state.ocrViewMode) {
+                            ForEach(OCRViewMode.allCases) { mode in
+                                Text(mode.rawValue).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 145)
+
                         Spacer()
-                        Button("Select All") {
-                            state.selectedOCRLineIDs = Set(ocr.lines.map(\.id))
+
+                        Button(state.selectedOCRLineIDs.count == ocr.lines.count ? "None" : "All") {
+                            if state.selectedOCRLineIDs.count == ocr.lines.count {
+                                state.selectedOCRLineIDs.removeAll()
+                            } else {
+                                state.selectedOCRLineIDs = Set(ocr.lines.map(\.id))
+                            }
                             onNeedsRedraw()
                         }
                         .controlSize(.small)
-                        Button("Copy Selected") {
-                            let selected = ocr.lines.filter { state.selectedOCRLineIDs.contains($0.id) }
-                            let text = selected.map(\.text).joined(separator: "\n")
-                            ImageUtils.copyTextToPasteboard(text)
-                            state.statusMessage = "Copied \(selected.count) OCR lines"
+
+                        Button("Mask") {
+                            state.maskSelectedOCRLines()
+                            onNeedsRedraw()
+                        }
+                        .controlSize(.small)
+                        .disabled(state.selectedOCRLineIDs.isEmpty)
+                        .help("Apply mosaic/blur/solid mask to selected OCR text lines")
+
+                        Button("Copy Text (⌘C)") {
+                            if let txt = state.selectedOCRText() {
+                                ImageUtils.copyTextToPasteboard(txt)
+                                state.statusMessage = "Copied \(state.selectedOCRLineIDs.count) OCR line(s)"
+                            }
                         }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
-                        Button("Copy Paragraphs") {
-                            ImageUtils.copyTextToPasteboard(ocr.fullText)
-                            state.statusMessage = "Copied full OCR paragraphs"
-                        }
-                        .controlSize(.small)
+                        .disabled(state.selectedOCRLineIDs.isEmpty)
                     }
+
                     ScrollView {
-                        Text(ocr.fullText)
-                            .font(.system(size: 12))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if state.ocrViewMode == .paragraphs {
+                            Text(state.selectedOCRText() ?? ocr.fullText)
+                                .font(.system(size: 12))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(4)
+                        } else {
+                            LazyVStack(alignment: .leading, spacing: 3) {
+                                ForEach(ocr.lines) { line in
+                                    let isSelected = state.selectedOCRLineIDs.contains(line.id)
+                                    HStack(spacing: 6) {
+                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                            .font(.caption)
+                                            .foregroundStyle(isSelected ? .blue : .secondary)
+                                        Text(line.text)
+                                            .font(.system(size: 12))
+                                            .lineLimit(2)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Button {
+                                            ImageUtils.copyTextToPasteboard(line.text)
+                                            state.statusMessage = "Copied line"
+                                        } label: {
+                                            Image(systemName: "doc.on.doc")
+                                                .font(.caption2)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        isSelected ? Color.blue.opacity(0.14) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 5)
+                                    )
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        if isSelected { state.selectedOCRLineIDs.remove(line.id) }
+                                        else { state.selectedOCRLineIDs.insert(line.id) }
+                                        onNeedsRedraw()
+                                    }
+                                }
+                            }
+                        }
                     }
-                    .frame(maxHeight: 130)
+                    .frame(maxHeight: 150)
                 }
                 .padding(10)
-                .frame(width: 520)
+                .frame(width: 560)
                 .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.blue.opacity(0.4), lineWidth: 1))
             }
 
-            // Status toast
             if let msg = state.statusMessage {
                 Text(msg)
                     .font(.caption)

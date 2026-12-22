@@ -3,10 +3,17 @@ import CoreGraphics
 import Observation
 import WeSnapCore
 
+enum OCRViewMode: String, CaseIterable, Identifiable {
+    case paragraphs = "Paragraphs"
+    case lines = "Lines"
+    var id: String { rawValue }
+}
+
 @MainActor
 @Observable
 final class CaptureSessionState {
     let display: CapturedDisplay
+    let autoStartLongScreenshot: Bool
 
     // Selection in display-local top-left points
     var hoveredWindow: WindowCandidate?
@@ -32,6 +39,7 @@ final class CaptureSessionState {
     var isRunningOCR: Bool = false
     var ocrResult: OCRResult?
     var selectedOCRLineIDs: Set<UUID> = []
+    var ocrViewMode: OCRViewMode = .paragraphs
 
     // QBar QR / Barcode
     var isRunningQR: Bool = false
@@ -46,9 +54,10 @@ final class CaptureSessionState {
     private let ocrEngine = OCREngine()
     private let qbarEngine = QBarEngine()
 
-    init(display: CapturedDisplay, privacyThreshold: Float = 0.45) {
+    init(display: CapturedDisplay, privacyThreshold: Float = 0.45, autoStartLongScreenshot: Bool = false) {
         self.display = display
         self.privacyThreshold = privacyThreshold
+        self.autoStartLongScreenshot = autoStartLongScreenshot
     }
 
     var selectionPixelRect: CGRect? {
@@ -193,6 +202,7 @@ final class CaptureSessionState {
             return
         }
         isRunningOCR = true
+        activeTool = .none
         statusMessage = "Running offline OCR..."
         let engine = ocrEngine
         Task.detached(priority: .userInitiated) {
@@ -202,7 +212,9 @@ final class CaptureSessionState {
                     self.ocrResult = res
                     self.selectedOCRLineIDs = Set(res.lines.map(\.id))
                     self.isRunningOCR = false
-                    self.statusMessage = res.lines.isEmpty ? "No text detected" : "Recognized \(res.lines.count) lines"
+                    self.statusMessage = res.lines.isEmpty
+                        ? "No text detected"
+                        : "Recognized \(res.lines.count) lines — drag to select, ⌘C to copy text"
                 }
             } catch {
                 await MainActor.run {
@@ -211,6 +223,65 @@ final class CaptureSessionState {
                 }
             }
         }
+    }
+
+    /// Selects all OCR lines intersecting `rectPx` (in selection-local pixel coordinates).
+    func selectOCRLines(inSelectionPixelRect rectPx: CGRect, additive: Bool) {
+        guard let ocr = ocrResult else { return }
+        var next = additive ? selectedOCRLineIDs : Set<UUID>()
+        for line in ocr.lines {
+            if line.rect.intersects(rectPx) {
+                next.insert(line.id)
+            }
+        }
+        selectedOCRLineIDs = next
+        statusMessage = "Selected \(next.count)/\(ocr.lines.count) OCR lines (⌘C to copy)"
+    }
+
+    /// Formats currently selected OCR lines preserving paragraph breaks.
+    func selectedOCRText() -> String? {
+        guard let ocr = ocrResult else { return nil }
+        let chosen = ocr.lines.filter { selectedOCRLineIDs.contains($0.id) }
+        guard !chosen.isEmpty else { return nil }
+        var out: [String] = []
+        var lastPara: Int?
+        for line in chosen {
+            if let lp = lastPara {
+                out.append(line.paragraphIndex == lp ? "\n" : "\n\n")
+            }
+            out.append(line.text)
+            lastPara = line.paragraphIndex
+        }
+        return out.joined()
+    }
+
+    /// Converts all currently selected OCR text lines into redaction blocks (Mosaic/Blur/Solid).
+    func maskSelectedOCRLines(style: RedactionStyle? = nil) {
+        guard let ocr = ocrResult else { return }
+        let chosen = ocr.lines.filter { selectedOCRLineIDs.contains($0.id) }
+        guard !chosen.isEmpty else { return }
+        let redactionStyle = style ?? privacyStyle
+        let tool: AnnotationTool
+        switch redactionStyle {
+        case .mosaic: tool = .mosaic
+        case .blur:   tool = .blur
+        case .solid:  tool = .solidMask
+        }
+        for line in chosen {
+            let item = AnnotationItem(
+                tool: tool,
+                color: .darkInk,
+                lineWidth: 4,
+                startPoint: CGPoint(x: line.rect.minX, y: line.rect.minY),
+                endPoint: CGPoint(x: line.rect.maxX, y: line.rect.maxY)
+            )
+            annotations.append(item)
+        }
+        redoStack.removeAll()
+        ocrResult = nil
+        selectedOCRLineIDs.removeAll()
+        refreshPreview()
+        statusMessage = "Masked \(chosen.count) OCR text line(s)"
     }
 
     func runQBarScan() {
