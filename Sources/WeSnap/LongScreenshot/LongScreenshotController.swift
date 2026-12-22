@@ -172,6 +172,7 @@ final class LongScreenshotController {
                     state.autoScrollEnabled = false
                     state.isCapturing = false
                     state.warningBanner = "Reached bottom — auto-scroll stopped"
+                    setBorderColor(warning: true)
                 }
             }
 
@@ -179,6 +180,7 @@ final class LongScreenshotController {
             state.autoScrollEnabled = false
             state.isCapturing = false
             state.warningBanner = "Reached max height (\(stitcher.maxHeight)px)"
+            setBorderColor(warning: true)
 
         case .invalidFrame:
             break
@@ -197,6 +199,7 @@ final class LongScreenshotController {
         if !state.isCapturing {
             state.autoScrollEnabled = false
         }
+        setBorderColor(warning: !state.isCapturing)
     }
 
     private func toggleAutoScroll() {
@@ -205,6 +208,7 @@ final class LongScreenshotController {
         if state.autoScrollEnabled {
             state.isCapturing = true
             state.warningBanner = nil
+            setBorderColor(warning: false)
         }
     }
 
@@ -212,6 +216,7 @@ final class LongScreenshotController {
         // Pause live capture first so the polling loop does not immediately re-stitch the reverted viewport.
         state.isCapturing = false
         state.autoScrollEnabled = false
+        setBorderColor(warning: true)
         if stitcher.undoLastStep() {
             state.frameCount = stitcher.frameCount
             state.totalHeight = stitcher.height

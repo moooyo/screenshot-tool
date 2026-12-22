@@ -203,8 +203,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
 
         contentView.showToast("Detecting privacy areas...")
         let src = baseImage
-        let stored = UserDefaults.standard.double(forKey: "privacyConfidenceThreshold")
-        let thresh = stored > 0 ? Float(stored) : 0.45
+        let thresh = Float(WeSnapSettings.shared.privacyConfidenceThreshold)
         Task.detached(priority: .userInitiated) {
             let detector = PrivacyDetector()
             guard let regions = try? detector.detect(in: src, confidenceThreshold: thresh) else {
@@ -287,10 +286,18 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         let baseSz = currentOrientedSize()
         let newW = (baseSz.width * scale).rounded()
         let newH = (baseSz.height * scale).rounded()
-        panel.setFrame(
-            CGRect(x: cur.midX - newW / 2, y: cur.midY - newH / 2, width: newW, height: newH),
-            display: true
-        )
+        var x = cur.midX - newW / 2
+        var y = cur.midY - newH / 2
+        if let vf = (panel.screen ?? NSScreen.main)?.visibleFrame {
+            let margin: CGFloat = 8
+            if newW <= vf.width - margin * 2 {
+                x = min(max(x, vf.minX + margin), vf.maxX - newW - margin)
+            }
+            if newH <= vf.height - margin * 2 {
+                y = min(max(y, vf.minY + margin), vf.maxY - newH - margin)
+            }
+        }
+        panel.setFrame(CGRect(x: x, y: y, width: newW, height: newH), display: true)
     }
 
     private func rebuildDisplayedImage() {
