@@ -3,10 +3,18 @@ import AppKit
 import Observation
 import WeSnapCore
 
+enum PreferencesTab: String, CaseIterable, Identifiable {
+    case general = "General"
+    case models = "Models & Privacy"
+    var id: String { rawValue }
+}
+
 @MainActor
 @Observable
 final class PreferencesModel {
     private let settings = WeSnapSettings.shared
+
+    var selectedTab: PreferencesTab = .general
 
     var captureHotKey: HotKeyDescriptor {
         didSet { settings.captureHotKey = captureHotKey }
@@ -117,8 +125,34 @@ struct PreferencesView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            Picker("Tab", selection: $model.selectedTab) {
+                ForEach(PreferencesTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 280)
+            .padding(.top, 12)
+            .padding(.bottom, 6)
+
+            Group {
+                switch model.selectedTab {
+                case .general:
+                    generalForm
+                case .models:
+                    modelsForm
+                }
+            }
+            .formStyle(.grouped)
+        }
+        .frame(width: 520, height: 675)
+    }
+
+    private var generalForm: some View {
         Form {
-            Section("General") {
+            Section("Startup") {
                 Toggle("Launch WeSnap at Login", isOn: Binding(
                     get: { model.launchAtLogin },
                     set: { model.setLaunchAtLogin($0) }
@@ -187,9 +221,13 @@ struct PreferencesView: View {
                 }
                 .pickerStyle(.segmented)
             }
+        }
+    }
 
+    private var modelsForm: some View {
+        Form {
             Section("Auto Privacy Redaction (PrivacyDetectV8)") {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("Detection Confidence Threshold")
                         Spacer()
@@ -198,6 +236,7 @@ struct PreferencesView: View {
                             .foregroundStyle(.secondary)
                     }
                     Slider(value: $model.privacyThreshold, in: 0.25...0.75, step: 0.05)
+                        .labelsHidden()
                     Text("Higher values reduce false hits on regular message text (recommended: 0.45).")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -224,6 +263,8 @@ struct PreferencesView: View {
                     Text(dir.path)
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                         .textSelection(.enabled)
                 } else {
                     Text("Models directory not found — run scripts/prepare_models.sh")
@@ -246,7 +287,5 @@ struct PreferencesView: View {
                 }
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 520, height: 760)
     }
 }

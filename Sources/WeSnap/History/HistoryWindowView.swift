@@ -20,6 +20,7 @@ final class HistoryViewModel {
     private let store = CaptureHistoryStore.shared
     private let ocrEngine = OCREngine()
     private var observer: NSObjectProtocol?
+    private var toastTask: Task<Void, Never>?
 
     init() {
         reload()
@@ -115,6 +116,12 @@ final class HistoryViewModel {
 
     private func flash(_ msg: String) {
         toastMessage = msg
+        toastTask?.cancel()
+        toastTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled else { return }
+            self?.toastMessage = nil
+        }
     }
 }
 

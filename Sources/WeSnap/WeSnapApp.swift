@@ -64,6 +64,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
                 self?.openPreferences()
             }
+        } else if CommandLine.arguments.contains("--history") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                self?.openHistory()
+            }
         }
     }
 
@@ -227,7 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let win = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 520, height: 760),
+            contentRect: CGRect(x: 0, y: 0, width: 520, height: 675),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
