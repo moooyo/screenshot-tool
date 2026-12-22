@@ -1,0 +1,167 @@
+import AppKit
+import SwiftUI
+import WeSnapCore
+
+@main
+struct WeSnapMain {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var statusItem: NSStatusItem?
+    private let hotKeyManager = GlobalHotKeyManager()
+    private var activeOverlay: CaptureOverlayController?
+    private var activeLongScreenshot: LongScreenshotController?
+    private var pinControllers: [PinWindowController] = []
+    private var preferencesWindow: NSWindow?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        setupStatusBar()
+        registerHotKeys()
+
+        // Optional CLI flag `--capture` to open capture overlay immediately (handy for automation/testing).
+        if CommandLine.arguments.contains("--capture") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                self?.startCapture()
+            }
+        } else if CommandLine.arguments.contains("--preferences") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                self?.openPreferences()
+            }
+        }
+    }
+
+    private func setupStatusBar() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let btn = item.button {
+            btn.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "WeSnap")
+            btn.image?.isTemplate = true
+        }
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Capture Screenshot (⌘⇧A)", action: #selector(menuCapture), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Scrolling Long Screenshot (⌘⇧L)", action: #selector(menuLongCapture), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Pin Clipboard Image", action: #selector(menuPinClipboard), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Preferences...", action: #selector(menuPreferences), keyEquivalent: ",").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit WeSnap", action: #selector(menuQuit), keyEquivalent: "q").target = self
+        item.menu = menu
+        statusItem = item
+    }
+
+    private func registerHotKeys() {
+        hotKeyManager.register(.defaultCapture) { [weak self] in
+            self?.startCapture()
+        }
+        hotKeyManager.register(.defaultLongScreenshot) { [weak self] in
+            self?.startCapture(immediateLongScreenshotHint: true)
+        }
+    }
+
+    func startCapture(immediateLongScreenshotHint: Bool = false) {
+        guard activeOverlay == nil, activeLongScreenshot == nil else { return }
+
+        if !ScreenCaptureService.hasScreenRecordingPermission() {
+            ScreenCaptureService.requestScreenRecordingPermission()
+        }
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let display = try await ScreenCaptureService.captureActiveDisplay(excludingOwnPID: true)
+                let stored = UserDefaults.standard.double(forKey: "privacyConfidenceThreshold")
+                let thresh = stored > 0 ? Float(stored) : 0.45
+                let ctrl = CaptureOverlayController(display: display, privacyThreshold: thresh)
+                ctrl.onFinish = { [weak self] in
+                    self?.activeOverlay = nil
+                }
+                ctrl.onPinImage = { [weak self] img, frame in
+                    self?.showPin(image: img, frame: frame)
+                }
+                ctrl.onStartLongScreenshot = { [weak self] disp, sel in
+                    self?.startLongScreenshot(display: disp, rect: sel)
+                }
+                self.activeOverlay = ctrl
+                ctrl.show()
+                if immediateLongScreenshotHint {
+                    // User selects the scroll area first, then clicks the Long Screenshot icon in the toolbar.
+                }
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "Screen Capture Failed"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+            }
+        }
+    }
+
+    private func startLongScreenshot(display: CapturedDisplay, rect: CGRect) {
+        let ls = LongScreenshotController(display: display, selectionRectInDisplayPoints: rect)
+        ls.onFinish = { [weak self] in
+            self?.activeLongScreenshot = nil
+        }
+        ls.onPinImage = { [weak self] img, frame in
+            self?.showPin(image: img, frame: frame)
+        }
+        activeLongScreenshot = ls
+        ls.start()
+    }
+
+    private func showPin(image: CGImage, frame: CGRect) {
+        let pin = PinWindowController(image: image, initialFrame: frame)
+        pin.onClose = { [weak self] closed in
+            self?.pinControllers.removeAll { $0 === closed }
+        }
+        pinControllers.append(pin)
+        pin.show()
+    }
+
+    private func openPreferences() {
+        if let existing = preferencesWindow {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let win = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 500, height: 660),
+            styleMask: [.titled, .closable, .miniaturizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "WeSnap Preferences"
+        win.center()
+        win.isReleasedWhenClosed = false
+        win.contentView = NSHostingView(rootView: PreferencesView())
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        preferencesWindow = win
+    }
+
+    @objc private func menuCapture() { startCapture() }
+    @objc private func menuLongCapture() { startCapture(immediateLongScreenshotHint: true) }
+    @objc private func menuPreferences() { openPreferences() }
+    @objc private func menuQuit() { NSApp.terminate(nil) }
+
+    @objc private func menuPinClipboard() {
+        let pb = NSPasteboard.general
+        guard let nsImg = NSImage(pasteboard: pb),
+              let cg = nsImg.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return
+        }
+        let screen = NSScreen.main ?? NSScreen.screens.first
+        let sf = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1200, height: 800)
+        let scale = screen?.backingScaleFactor ?? 2.0
+        let w = min(sf.width * 0.7, CGFloat(cg.width) / scale)
+        let h = min(sf.height * 0.7, CGFloat(cg.height) / scale)
+        let rect = CGRect(x: sf.midX - w / 2, y: sf.midY - h / 2, width: w, height: h)
+        showPin(image: cg, frame: rect)
+    }
+}

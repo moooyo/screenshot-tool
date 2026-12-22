@@ -1,0 +1,221 @@
+import Testing
+import Foundation
+import CoreGraphics
+import CoreImage
+import AppKit
+@testable import WeSnapCore
+
+@Suite("WeSnapCore End-to-End Tests")
+struct WeSnapCoreTests {
+    // MARK: - Helpers
+
+    private static func makeSyntheticChatImage() -> CGImage {
+        let W = 900, H = 720
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let ctx = CGContext(
+            data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        // Flip to top-left origin for easy layout
+        ctx.translateBy(x: 0, y: CGFloat(H))
+        ctx.scaleBy(x: 1, y: -1)
+
+        ctx.setFillColor(NSColor(srgbRed: 0.96, green: 0.96, blue: 0.96, alpha: 1).cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
+
+        // Header bar
+        ctx.setFillColor(NSColor(srgbRed: 0.93, green: 0.93, blue: 0.93, alpha: 1).cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: W, height: 56))
+
+        func drawAvatar(x: CGFloat, y: CGFloat, bg: NSColor) {
+            ctx.setFillColor(bg.cgColor)
+            let r = CGRect(x: x, y: y, width: 48, height: 48)
+            ctx.addPath(CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil))
+            ctx.fillPath()
+            ctx.setFillColor(NSColor(srgbRed: 0.96, green: 0.83, blue: 0.72, alpha: 1).cgColor)
+            ctx.fillEllipse(in: CGRect(x: x + 12, y: y + 8, width: 24, height: 24))
+            ctx.setFillColor(NSColor(srgbRed: 0.25, green: 0.35, blue: 0.50, alpha: 1).cgColor)
+            ctx.fillEllipse(in: CGRect(x: x + 8, y: y + 30, width: 32, height: 22))
+        }
+
+        func drawText(_ str: String, x: CGFloat, y: CGFloat, size: CGFloat, color: NSColor) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: size, weight: .regular),
+                .foregroundColor: color,
+            ]
+            (str as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: attrs)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
+        drawText("产品研发交流群 (18)", x: 24, y: 15, size: 22, color: .black)
+
+        drawAvatar(x: 24, y: 80, bg: NSColor(srgbRed: 0.47, green: 0.67, blue: 0.86, alpha: 1))
+        drawText("张伟-技术总监", x: 84, y: 78, size: 16, color: .gray)
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.fill(CGRect(x: 84, y: 102, width: 480, height: 74))
+        drawText("我的手机号是 13812345678，随时联系", x: 100, y: 112, size: 20, color: .black)
+        drawText("邮箱 zhangwei@company.com", x: 100, y: 142, size: 20, color: .black)
+
+        drawAvatar(x: 24, y: 204, bg: NSColor(srgbRed: 0.86, green: 0.55, blue: 0.47, alpha: 1))
+        drawText("李娜_PM", x: 84, y: 202, size: 16, color: .gray)
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.fill(CGRect(x: 84, y: 226, width: 540, height: 74))
+        drawText("身份证号 110101199003071234 已登记", x: 100, y: 236, size: 20, color: .black)
+        drawText("收货地址：北京市朝阳区建国路88号", x: 100, y: 266, size: 20, color: .black)
+
+        drawAvatar(x: CGFloat(W - 72), y: 330, bg: NSColor(srgbRed: 0.55, green: 0.78, blue: 0.59, alpha: 1))
+        ctx.setFillColor(NSColor(srgbRed: 0.58, green: 0.93, blue: 0.41, alpha: 1).cgColor)
+        ctx.fill(CGRect(x: 320, y: 334, width: 496, height: 76))
+        drawText("收到！我微信号 wxid_abc123456", x: 338, y: 344, size: 20, color: .black)
+        drawText("转账卡号 6222 0210 0111 2233", x: 338, y: 374, size: 20, color: .black)
+
+        drawAvatar(x: 24, y: 445, bg: NSColor(srgbRed: 0.70, green: 0.59, blue: 0.82, alpha: 1))
+        drawText("王强", x: 84, y: 443, size: 16, color: .gray)
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.fill(CGRect(x: 84, y: 467, width: 440, height: 58))
+        drawText("明早 10 点会议室见，别迟到", x: 100, y: 483, size: 20, color: .black)
+
+        return ctx.makeImage()!
+    }
+
+    private static func makeQRTestImage(payload: String, qrPixelSize: Int = 180) -> CGImage {
+        let filter = CIFilter(name: "CIQRCodeGenerator")!
+        filter.setValue(payload.data(using: .utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        let qrCI = filter.outputImage!
+        let scale = CGFloat(qrPixelSize) / qrCI.extent.width
+        let scaled = qrCI.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let qrCG = CIContext().createCGImage(scaled, from: scaled.extent)!
+
+        let W = 600, H = 400
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let ctx = CGContext(
+            data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        ctx.setFillColor(NSColor(srgbRed: 0.94, green: 0.94, blue: 0.94, alpha: 1).cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        ctx.interpolationQuality = .none
+        ctx.draw(qrCG, in: CGRect(x: 210, y: 110, width: qrPixelSize, height: qrPixelSize))
+        return ctx.makeImage()!
+    }
+
+    // MARK: - Tests
+
+    @Test("AnnotationRenderer composites vector shapes, text, and pixel redactions")
+    func testAnnotationRenderer() {
+        let base = Self.makeSyntheticChatImage()
+        let items: [AnnotationItem] = [
+            AnnotationItem(tool: .rectangle, color: .wechatRed, lineWidth: 4, startPoint: CGPoint(x: 50, y: 50), endPoint: CGPoint(x: 200, y: 150)),
+            AnnotationItem(tool: .ellipse, color: .wechatBlue, lineWidth: 4, startPoint: CGPoint(x: 220, y: 60), endPoint: CGPoint(x: 340, y: 140)),
+            AnnotationItem(tool: .arrow, color: .wechatGreen, lineWidth: 5, startPoint: CGPoint(x: 100, y: 200), endPoint: CGPoint(x: 300, y: 260)),
+            AnnotationItem(tool: .pen, color: .wechatOrange, lineWidth: 3, points: [CGPoint(x: 400, y: 100), CGPoint(x: 450, y: 130), CGPoint(x: 500, y: 110)]),
+            AnnotationItem(tool: .highlighter, color: .wechatYellow, lineWidth: 4, points: [CGPoint(x: 100, y: 300), CGPoint(x: 350, y: 300)]),
+            AnnotationItem(tool: .counter, color: .wechatRed, lineWidth: 4, startPoint: CGPoint(x: 600, y: 120), counterNumber: 1),
+            AnnotationItem(tool: .text, color: .wechatRed, lineWidth: 4, startPoint: CGPoint(x: 620, y: 200), text: "Check"),
+            AnnotationItem(tool: .mosaic, startPoint: CGPoint(x: 24, y: 80), endPoint: CGPoint(x: 72, y: 128)),
+            AnnotationItem(tool: .blur, startPoint: CGPoint(x: 24, y: 204), endPoint: CGPoint(x: 72, y: 252)),
+            AnnotationItem(tool: .solidMask, color: .darkInk, startPoint: CGPoint(x: 24, y: 445), endPoint: CGPoint(x: 72, y: 493)),
+        ]
+        let out = AnnotationRenderer.render(baseImage: base, annotations: items)
+        #expect(out.width == base.width)
+        #expect(out.height == base.height)
+    }
+
+    @Test("LongScreenshotStitcher stitches overlapping frames while skipping fixed header/footer")
+    func testLongScreenshotStitcher() {
+        let W = 400, totalContentH = 1200, viewH = 420, hdrH = 48, ftrH = 40
+        let scrollZoneH = viewH - hdrH - ftrH // 332
+
+        // Build a tall synthetic content strip with unique non-repeating rows
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let fullCtx = CGContext(
+            data: nil, width: W, height: totalContentH, bitsPerComponent: 8, bytesPerRow: W * 4,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        fullCtx.translateBy(x: 0, y: CGFloat(totalContentH))
+        fullCtx.scaleBy(x: 1, y: -1)
+        fullCtx.setFillColor(NSColor.white.cgColor)
+        fullCtx.fill(CGRect(x: 0, y: 0, width: W, height: totalContentH))
+
+        for i in 0..<24 {
+            let y = CGFloat(i * 50)
+            let hue = CGFloat(i) / 24.0
+            fullCtx.setFillColor(NSColor(calibratedHue: hue, saturation: 0.65, brightness: 0.85, alpha: 1).cgColor)
+            fullCtx.fill(CGRect(x: 20 + CGFloat((i * 37) % 160), y: y + 8, width: 120 + CGFloat((i * 23) % 80), height: 32))
+            fullCtx.setFillColor(NSColor.black.cgColor)
+            fullCtx.fill(CGRect(x: 16, y: y + 44, width: CGFloat(60 + i * 12), height: 3))
+        }
+        let tallContent = fullCtx.makeImage()!
+
+        func makeViewportFrame(scrollOffset: Int) -> CGImage {
+            let ctx = CGContext(
+                data: nil, width: W, height: viewH, bitsPerComponent: 8, bytesPerRow: W * 4,
+                space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            // Draw scrolled slice into middle [ftrH ..< viewH - hdrH] (CG bottom-left)
+            let crop = tallContent.cropping(to: CGRect(x: 0, y: scrollOffset, width: W, height: scrollZoneH))!
+            ctx.draw(crop, in: CGRect(x: 0, y: ftrH, width: W, height: scrollZoneH))
+            // Fixed top header
+            ctx.setFillColor(NSColor(srgbRed: 0.15, green: 0.18, blue: 0.22, alpha: 1).cgColor)
+            ctx.fill(CGRect(x: 0, y: viewH - hdrH, width: W, height: hdrH))
+            // Fixed bottom footer
+            ctx.setFillColor(NSColor(srgbRed: 0.88, green: 0.88, blue: 0.90, alpha: 1).cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: W, height: ftrH))
+            return ctx.makeImage()!
+        }
+
+        let stitcher = LongScreenshotStitcher()
+        let offsets = [0, 140, 280, 420]
+        for off in offsets {
+            let res = stitcher.append(frame: makeViewportFrame(scrollOffset: off))
+            #expect(res.accepted)
+        }
+        let expectedH = viewH + 420 // 840 px
+        #expect(abs(stitcher.height - expectedH) <= 4, "Expected ~\(expectedH), got \(stitcher.height)")
+        #expect(stitcher.makeImage() != nil)
+    }
+
+    @Test("PrivacyDetector CoreML detects avatars & nicknames accurately")
+    func testPrivacyDetectorCoreML() throws {
+        guard ModelRegistry.shared.availableModels()[.privacyDetect] == true else {
+            return // Skip cleanly if models have not been converted yet
+        }
+        let chat = Self.makeSyntheticChatImage()
+        let detector = PrivacyDetector()
+        let regions = try detector.detect(in: chat, confidenceThreshold: 0.45)
+        let avatars = regions.filter { $0.category == .avatar }
+        let nicknames = regions.filter { $0.category == .nickname }
+        #expect(avatars.count >= 3, "Expected at least 3 avatars, got \(avatars.count)")
+        #expect(nicknames.count >= 2, "Expected at least 2 nicknames, got \(nicknames.count)")
+    }
+
+    @Test("OCREngine CoreML recognizes Chinese & digits end-to-end")
+    func testOCREngineCoreML() throws {
+        let avail = ModelRegistry.shared.availableModels()
+        guard avail[.textDet] == true, avail[.textRec] == true, avail[.paragraphDet] == true else {
+            return
+        }
+        let chat = Self.makeSyntheticChatImage()
+        let engine = OCREngine()
+        let result = try engine.recognize(in: chat, detectParagraphs: true)
+        #expect(!result.lines.isEmpty)
+        #expect(result.fullText.contains("13812345678"), "OCR output missing phone number: \(result.fullText)")
+        #expect(result.fullText.contains("zhangwei@company.com"), "OCR output missing email: \(result.fullText)")
+    }
+
+    @Test("QBarEngine CoreML + DeepSR decodes QR codes")
+    func testQBarEngineCoreML() throws {
+        let avail = ModelRegistry.shared.availableModels()
+        guard avail[.qbarDet] == true, avail[.deepSR] == true else {
+            return
+        }
+        let payload = "https://github.com/moooyo/screenshot-tool"
+        let qrImg = Self.makeQRTestImage(payload: payload, qrPixelSize: 160)
+        let engine = QBarEngine()
+        let hits = try engine.scan(in: qrImg)
+        #expect(hits.contains(where: { $0.payload == payload }), "Expected QR payload '\(payload)', got \(hits)")
+    }
+}

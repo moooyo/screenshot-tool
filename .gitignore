@@ -1,0 +1,13 @@
+.build/
+.swiftpm/
+build/
+dist/
+*.mlpackage
+*.mlmodelc
+*.onnx
+*.xnet
+Resources/Models/*.mlmodelc
+Resources/Models/*.mlpackage
+Resources/Models/charset_zh13562.txt
+.DS_Store
+*.xcodeproj/xcuserdata/

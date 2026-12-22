@@ -1,0 +1,226 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+import WeSnapCore
+
+/// Fullscreen borderless overlay panel that hosts the screenshot selection canvas and floating SwiftUI toolbar.
+@MainActor
+final class CaptureOverlayController: NSObject {
+    private let state: CaptureSessionState
+    private let panel: KeyablePanel
+    private let canvasView: CaptureCanvasView
+    private var toolbarHost: NSHostingView<FloatingToolbarView>?
+    private var keyMonitor: Any?
+
+    var onFinish: (() -> Void)?
+    var onPinImage: ((CGImage, CGRect) -> Void)?
+    var onStartLongScreenshot: ((CapturedDisplay, CGRect) -> Void)?
+
+    init(display: CapturedDisplay, privacyThreshold: Float = 0.45) {
+        self.state = CaptureSessionState(display: display, privacyThreshold: privacyThreshold)
+
+        let p = KeyablePanel(
+            contentRect: display.screenFrame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        p.level = .screenSaver
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.hasShadow = false
+        p.ignoresMouseEvents = false
+        p.acceptsMouseMovedEvents = true
+        self.panel = p
+
+        let canvas = CaptureCanvasView(frame: CGRect(origin: .zero, size: display.screenFrame.size), state: state)
+        self.canvasView = canvas
+        super.init()
+
+        p.contentView = canvas
+
+        canvas.onSelectionChanged = { [weak self] in
+            self?.layoutToolbar()
+        }
+        canvas.onDoubleClickCopy = { [weak self] in
+            self?.copyAndClose()
+        }
+
+        let toolbarView = FloatingToolbarView(
+            state: state,
+            onCopy: { [weak self] in self?.copyAndClose() },
+            onSave: { [weak self] in self?.saveImage() },
+            onPin: { [weak self] in self?.pinAndClose() },
+            onStartLongScreenshot: { [weak self] in self?.switchToLongScreenshot() },
+            onCancel: { [weak self] in self?.close() },
+            onNeedsRedraw: { [weak self] in
+                self?.canvasView.needsDisplay = true
+                self?.layoutToolbar()
+            }
+        )
+        let host = NSHostingView(rootView: toolbarView)
+        host.isHidden = true
+        canvas.addSubview(host)
+        self.toolbarHost = host
+    }
+
+    func show() {
+        NSApp.activate(ignoringOtherApps: true)
+        panel.setFrame(state.display.screenFrame, display: true)
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(canvasView)
+        installKeyMonitor()
+    }
+
+    func close() {
+        canvasView.commitPendingTextIfNeeded()
+        if let m = keyMonitor {
+            NSEvent.removeMonitor(m)
+            keyMonitor = nil
+        }
+        panel.orderOut(nil)
+        onFinish?()
+    }
+
+    private func layoutToolbar() {
+        guard let host = toolbarHost else { return }
+        guard state.isSelectionConfirmed, let sel = state.selectionRect else {
+            host.isHidden = true
+            return
+        }
+        host.isHidden = false
+        let fitting = host.fittingSize
+        let margin: CGFloat = 10
+        var tx = sel.maxX - fitting.width
+        if tx < margin { tx = max(margin, sel.minX) }
+        if tx + fitting.width > canvasView.bounds.width - margin {
+            tx = max(margin, canvasView.bounds.width - fitting.width - margin)
+        }
+        var ty = sel.maxY + 8
+        if ty + fitting.height > canvasView.bounds.height - margin {
+            ty = max(margin, sel.minY - fitting.height - 8)
+        }
+        host.frame = CGRect(x: tx, y: ty, width: fitting.width, height: fitting.height)
+    }
+
+    private func copyAndClose() {
+        canvasView.commitPendingTextIfNeeded()
+        if let img = state.finalRenderedImage() {
+            ImageUtils.copyToPasteboard(img)
+        }
+        close()
+    }
+
+    private func saveImage() {
+        canvasView.commitPendingTextIfNeeded()
+        guard let img = state.finalRenderedImage() else { return }
+
+        // Temporarily lower overlay level so NSSavePanel appears cleanly above it.
+        panel.level = .floating
+        let savePanel = NSSavePanel()
+        savePanel.allowedContentTypes = [.png, .jpeg]
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        savePanel.nameFieldStringValue = "WeSnap_\(formatter.string(from: Date())).png"
+
+        let resp = savePanel.runModal()
+        if resp == .OK, let url = savePanel.url {
+            try? ImageUtils.save(img, to: url)
+            close()
+        } else {
+            panel.level = .screenSaver
+        }
+    }
+
+    private func pinAndClose() {
+        canvasView.commitPendingTextIfNeeded()
+        guard let img = state.finalRenderedImage(), let sel = state.selectionRect else { return }
+        // Convert display-local top-left `sel` into AppKit global bottom-left screen frame.
+        let sf = state.display.screenFrame
+        let appKitRect = CGRect(
+            x: sf.minX + sel.minX,
+            y: sf.maxY - sel.maxY,
+            width: sel.width,
+            height: sel.height
+        )
+        close()
+        onPinImage?(img, appKitRect)
+    }
+
+    private func switchToLongScreenshot() {
+        guard let sel = state.selectionRect, sel.width >= 40, sel.height >= 40 else { return }
+        let disp = state.display
+        close()
+        onStartLongScreenshot?(disp, sel)
+    }
+
+    private func installKeyMonitor() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            // Do not hijack keys while user is typing inline text.
+            if self.panel.firstResponder is NSTextView {
+                if event.keyCode == 53 { // Esc
+                    self.canvasView.commitPendingTextIfNeeded()
+                    return nil
+                }
+                return event
+            }
+
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if event.keyCode == 53 { // Escape
+                self.close()
+                return nil
+            }
+            if event.keyCode == 36 || event.keyCode == 76 { // Return / Enter
+                if self.state.isSelectionConfirmed {
+                    self.copyAndClose()
+                    return nil
+                }
+            }
+            if flags == .command {
+                switch event.charactersIgnoringModifiers?.lowercased() {
+                case "c":
+                    if self.state.isSelectionConfirmed {
+                        self.copyAndClose()
+                        return nil
+                    }
+                case "s":
+                    if self.state.isSelectionConfirmed {
+                        self.saveImage()
+                        return nil
+                    }
+                case "z":
+                    self.state.undo()
+                    self.canvasView.needsDisplay = true
+                    return nil
+                default:
+                    break
+                }
+            }
+            if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "z" {
+                self.state.redo()
+                self.canvasView.needsDisplay = true
+                return nil
+            }
+            if flags.isEmpty, self.state.isSelectionConfirmed {
+                switch event.charactersIgnoringModifiers?.lowercased() {
+                case "p":
+                    self.pinAndClose(); return nil
+                case "m":
+                    self.state.toggleAutoPrivacy(); self.canvasView.needsDisplay = true; self.layoutToolbar(); return nil
+                case "o":
+                    self.state.runOCR(); self.canvasView.needsDisplay = true; self.layoutToolbar(); return nil
+                default:
+                    break
+                }
+            }
+            return event
+        }
+    }
+}
+
+final class KeyablePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
