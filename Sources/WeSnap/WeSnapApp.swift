@@ -20,14 +20,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: NSMenu?
     private var captureMenuItem: NSMenuItem?
     private var longCaptureMenuItem: NSMenuItem?
+    private var historyMenuItem: NSMenuItem?
     private var restoreClickThroughItem: NSMenuItem?
     private var closeAllPinsItem: NSMenuItem?
     private let hotKeyManager = GlobalHotKeyManager()
     private var hotKeyObserver: NSObjectProtocol?
+    private var historyObserver: NSObjectProtocol?
     private var activeOverlay: CaptureOverlayController?
     private var activeLongScreenshot: LongScreenshotController?
     private var pinControllers: [PinWindowController] = []
     private var preferencesWindow: NSWindow?
+    private var historyWindow: NSWindow?
+    private let historyViewModel = HistoryViewModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupStatusBar()
@@ -39,6 +43,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.registerHotKeys()
+            }
+        }
+        historyObserver = NotificationCenter.default.addObserver(
+            forName: .weSnapHistoryDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.updateHistoryMenuItem()
             }
         }
 
@@ -81,6 +94,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         longCaptureMenuItem = longItem
 
         menu.addItem(withTitle: "Pin Clipboard Image", action: #selector(menuPinClipboard), keyEquivalent: "").target = self
+
+        let histItem = NSMenuItem(title: "Capture History…", action: #selector(menuHistory), keyEquivalent: "")
+        histItem.target = self
+        menu.addItem(histItem)
+        historyMenuItem = histItem
+        updateHistoryMenuItem()
 
         let restoreGhost = NSMenuItem(title: "Restore Click-Through Pins", action: #selector(menuRestoreClickThrough), keyEquivalent: "")
         restoreGhost.target = self
@@ -222,8 +241,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         preferencesWindow = win
     }
 
+    private func openHistory() {
+        historyViewModel.reload()
+        if let existing = historyWindow {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let win = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 760, height: 540),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "WeSnap Capture History"
+        win.center()
+        win.isReleasedWhenClosed = false
+        let root = HistoryWindowView(model: historyViewModel) { [weak self] cg in
+            self?.pinImageCentered(cg)
+        }
+        win.contentView = NSHostingView(rootView: root)
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        historyWindow = win
+    }
+
+    private func updateHistoryMenuItem() {
+        let count = CaptureHistoryStore.shared.allItems().count
+        historyMenuItem?.title = count > 0 ? "Capture History (\(count))…" : "Capture History…"
+    }
+
+    private func pinImageCentered(_ cg: CGImage) {
+        let screen = NSScreen.main ?? NSScreen.screens.first
+        let sf = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1200, height: 800)
+        let scale = screen?.backingScaleFactor ?? 2.0
+        let w = min(sf.width * 0.7, CGFloat(cg.width) / scale)
+        let h = min(sf.height * 0.7, CGFloat(cg.height) / scale)
+        let rect = CGRect(x: sf.midX - w / 2, y: sf.midY - h / 2, width: w, height: h)
+        showPin(image: cg, frame: rect)
+    }
+
     @objc private func menuCapture() { startCapture() }
     @objc private func menuLongCapture() { startCapture(immediateLongScreenshotHint: true) }
+    @objc private func menuHistory() { openHistory() }
     @objc private func menuPreferences() { openPreferences() }
     @objc private func menuQuit() { NSApp.terminate(nil) }
 
@@ -233,12 +293,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let cg = nsImg.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return
         }
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let sf = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1200, height: 800)
-        let scale = screen?.backingScaleFactor ?? 2.0
-        let w = min(sf.width * 0.7, CGFloat(cg.width) / scale)
-        let h = min(sf.height * 0.7, CGFloat(cg.height) / scale)
-        let rect = CGRect(x: sf.midX - w / 2, y: sf.midY - h / 2, width: w, height: h)
-        showPin(image: cg, frame: rect)
+        pinImageCentered(cg)
     }
 }

@@ -288,6 +288,41 @@ struct WeSnapCoreTests {
         #expect(FileManager.default.fileExists(atPath: savedJpg.path))
     }
 
+    @Test("CaptureHistoryStore records, persists, evicts old items, deletes, and clears")
+    func testCaptureHistoryStore() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wesnap_history_test_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = CaptureHistoryStore(directory: tmpDir, maxItems: 3)
+        let img = Self.makeQRTestImage(payload: "history", qrPixelSize: 80)
+
+        let item1 = try store.record(image: img, kind: .screenshot)
+        let item2 = try store.record(image: img, kind: .longScreenshot)
+        let item3 = try store.record(image: img, kind: .screenshot)
+        let item4 = try store.record(image: img, kind: .longScreenshot)
+
+        // Eviction: maxItems = 3 -> item1 evicted, newest first [item4, item3, item2]
+        let list = store.allItems()
+        #expect(list.count == 3)
+        #expect(list.map(\.id) == [item4.id, item3.id, item2.id])
+        #expect(!FileManager.default.fileExists(atPath: store.imageURL(for: item1).path))
+        #expect(store.loadCGImage(for: item4)?.width == img.width)
+        #expect(store.loadThumbnailNSImage(for: item4) != nil)
+
+        // Reload from disk
+        let reloaded = CaptureHistoryStore(directory: tmpDir, maxItems: 3)
+        #expect(reloaded.allItems().map(\.id) == [item4.id, item3.id, item2.id])
+
+        // Delete single item & clear all
+        reloaded.delete(id: item3.id)
+        #expect(reloaded.allItems().count == 2)
+        #expect(!FileManager.default.fileExists(atPath: reloaded.imageURL(for: item3).path))
+
+        reloaded.clearAll()
+        #expect(reloaded.allItems().isEmpty)
+    }
+
     @Test("QBarEngine CoreML + DeepSR decodes QR codes")
     func testQBarEngineCoreML() throws {
         let avail = ModelRegistry.shared.availableModels()

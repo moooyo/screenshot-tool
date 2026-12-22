@@ -27,11 +27,14 @@ final class PreferencesModel {
         didSet { settings.privacyConfidenceThreshold = privacyThreshold }
     }
 
+    var launchAtLogin: Bool
+    var launchAtLoginError: String?
     var hotKeyConflictWarning: String?
     var modelStatus: [WeSnapModelKind: Bool]
     var hasPermission: Bool
 
     init() {
+        self.launchAtLogin = LaunchAtLoginManager.isEnabled
         self.captureHotKey = settings.captureHotKey
         self.longScreenshotHotKey = settings.longScreenshotHotKey
         self.saveDirectoryURL = settings.defaultSaveDirectory
@@ -40,6 +43,17 @@ final class PreferencesModel {
         self.privacyThreshold = settings.privacyConfidenceThreshold
         self.modelStatus = ModelRegistry.shared.availableModels()
         self.hasPermission = ScreenCaptureService.hasScreenRecordingPermission()
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            try LaunchAtLoginManager.setEnabled(enabled)
+            launchAtLogin = LaunchAtLoginManager.isEnabled
+            launchAtLoginError = nil
+        } catch {
+            launchAtLogin = LaunchAtLoginManager.isEnabled
+            launchAtLoginError = "Move WeSnap.app into /Applications to enable Launch at Login."
+        }
     }
 
     func updateCaptureHotKey(_ hk: HotKeyDescriptor) {
@@ -104,6 +118,18 @@ struct PreferencesView: View {
 
     var body: some View {
         Form {
+            Section("General") {
+                Toggle("Launch WeSnap at Login", isOn: Binding(
+                    get: { model.launchAtLogin },
+                    set: { model.setLaunchAtLogin($0) }
+                ))
+                if let err = model.launchAtLoginError {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+
             Section("Global Shortcuts") {
                 LabeledContent("Capture Screenshot") {
                     HotKeyRecorderView(hotKey: model.captureHotKey) { hk in

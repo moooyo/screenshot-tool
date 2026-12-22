@@ -138,6 +138,7 @@ final class CaptureOverlayController: NSObject {
         canvasView.commitPendingTextIfNeeded()
         if let img = state.finalRenderedImage() {
             ImageUtils.copyToPasteboard(img)
+            CaptureHistoryStore.shared.recordAsync(image: img, kind: .screenshot)
         }
         close()
     }
@@ -149,6 +150,7 @@ final class CaptureOverlayController: NSObject {
         let settings = WeSnapSettings.shared
         if settings.autoSaveWithoutDialog {
             if let savedURL = try? settings.quickSave(img, prefix: "WeSnap") {
+                CaptureHistoryStore.shared.recordAsync(image: img, kind: .screenshot)
                 state.statusMessage = "Saved \(savedURL.lastPathComponent)"
                 close()
                 return
@@ -165,6 +167,7 @@ final class CaptureOverlayController: NSObject {
         let resp = savePanel.runModal()
         if resp == .OK, let url = savePanel.url {
             try? ImageUtils.save(img, to: url)
+            CaptureHistoryStore.shared.recordAsync(image: img, kind: .screenshot)
             close()
         } else {
             panel.level = .screenSaver
@@ -174,6 +177,7 @@ final class CaptureOverlayController: NSObject {
     private func pinAndClose() {
         canvasView.commitPendingTextIfNeeded()
         guard let img = state.finalRenderedImage(), let sel = state.selectionRect else { return }
+        CaptureHistoryStore.shared.recordAsync(image: img, kind: .screenshot)
         // Convert display-local top-left `sel` into AppKit global bottom-left screen frame.
         let sf = state.display.screenFrame
         let appKitRect = CGRect(

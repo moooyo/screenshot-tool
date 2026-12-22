@@ -274,6 +274,7 @@ final class LongScreenshotController {
     private func finishCopy() {
         if let img = makeTrimmedImage() {
             ImageUtils.copyToPasteboard(img)
+            CaptureHistoryStore.shared.recordAsync(image: img, kind: .longScreenshot)
         }
         stopAndClose()
     }
@@ -286,6 +287,7 @@ final class LongScreenshotController {
         let frame = CGRect(x: sf.midX - pinW / 2, y: sf.midY - pinH / 2, width: pinW, height: pinH)
         stopAndClose()
         if let img {
+            CaptureHistoryStore.shared.recordAsync(image: img, kind: .longScreenshot)
             onPinImage?(img, frame)
         }
     }
@@ -297,6 +299,7 @@ final class LongScreenshotController {
         let settings = WeSnapSettings.shared
         if settings.autoSaveWithoutDialog {
             _ = try? settings.quickSave(img, prefix: "WeSnap_Long")
+            CaptureHistoryStore.shared.recordAsync(image: img, kind: .longScreenshot)
             stopAndClose()
             return
         }
@@ -306,6 +309,7 @@ final class LongScreenshotController {
         sp.nameFieldStringValue = settings.suggestedFilename(prefix: "WeSnap_Long")
         if sp.runModal() == .OK, let url = sp.url {
             try? ImageUtils.save(img, to: url)
+            CaptureHistoryStore.shared.recordAsync(image: img, kind: .longScreenshot)
         }
         stopAndClose()
     }
