@@ -33,7 +33,7 @@ final class CaptureSessionState {
     var isRunningPrivacy: Bool = false
     var privacyStyle: RedactionStyle = .mosaic
     var privacyRegions: [PrivacyRegion] = []
-    var privacyThreshold: Float = 0.45
+    var privacyThreshold: Float = 0.55
 
     // Offline OCR
     var isRunningOCR: Bool = false
@@ -54,7 +54,7 @@ final class CaptureSessionState {
     private let ocrEngine = OCREngine()
     private let qbarEngine = QBarEngine()
 
-    init(display: CapturedDisplay, privacyThreshold: Float = 0.45, autoStartLongScreenshot: Bool = false) {
+    init(display: CapturedDisplay, privacyThreshold: Float = 0.55, autoStartLongScreenshot: Bool = false) {
         self.display = display
         self.privacyThreshold = privacyThreshold
         self.autoStartLongScreenshot = autoStartLongScreenshot

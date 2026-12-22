@@ -204,42 +204,124 @@ public final class OCREngine: @unchecked Sendable {
         }
 
         // Split wide line into overlapping source slices that each scale to <= 320px wide.
-        let chunkSrcW = max(16, Int((Double(recWidth) * Double(h) / Double(recHeight)).rounded(.down)))
-        let overlapSrcW = max(8, Int((Double(28) * Double(h) / Double(recHeight)).rounded()))
-        let stepSrcW = max(16, chunkSrcW - overlapSrcW)
+        // Use a generous 72px (in 32px-normalized space, ~3-4 CJK chars) overlap so both
+        // chunks contain multiple intact characters away from their crop edges.
+        let scaleToSrc = Double(h) / Double(recHeight)
+        let chunkSrcW = max(16, Int((Double(recWidth) * scaleToSrc).rounded(.down)))
+        let overlapSrcW = max(16, min(chunkSrcW / 2, Int((72.0 * scaleToSrc).rounded())))
+        let snapWindowSrcW = max(4, Int((20.0 * scaleToSrc).rounded()))
+        let colInk = columnInkProfile(lineImage)
 
         var merged = ""
         var confSum: Float = 0
         var chunkCount = 0
         var x = 0
         while x < w {
-            let cw = min(chunkSrcW, w - x)
+            var endX = min(w, x + chunkSrcW)
+            // Snap non-final cut edges to the cleanest inter-character gap nearby to avoid bisecting a glyph.
+            if endX < w, !colInk.isEmpty {
+                let searchStart = max(x + overlapSrcW + 8, endX - snapWindowSrcW)
+                if searchStart < endX {
+                    var bestCol = endX
+                    var bestInk = Float.greatestFiniteMagnitude
+                    for col in searchStart..<endX {
+                        let ink = colInk[col]
+                        if ink < bestInk {
+                            bestInk = ink
+                            bestCol = col
+                        }
+                    }
+                    endX = bestCol
+                }
+            }
+            let cw = max(1, endX - x)
             let cropRect = CGRect(x: x, y: 0, width: cw, height: h)
             if let slice = lineImage.cropping(to: cropRect) {
                 let tw = min(recWidth, max(1, Int((Double(cw) * (Double(recHeight) / Double(h))).rounded())))
                 let (part, conf) = try recognizeLineChunk(slice, targetW: tw)
                 if !part.isEmpty {
-                    merged = mergeOverlappingText(merged, part)
+                    merged = Self.mergeOverlappingText(merged, part)
                     confSum += conf
                     chunkCount += 1
                 }
             }
-            if x + cw >= w { break }
-            x += stepSrcW
+            if endX >= w { break }
+            let nextX = max(x + 16, endX - overlapSrcW)
+            if nextX <= x { break }
+            x = nextX
         }
         return (merged, chunkCount > 0 ? confSum / Float(chunkCount) : 0)
     }
 
-    private func mergeOverlappingText(_ left: String, _ right: String) -> String {
+    /// Computes per-column ink energy (mean deviation from background luminance) for gap snapping.
+    private func columnInkProfile(_ img: CGImage) -> [Float] {
+        let w = img.width
+        let h = img.height
+        guard w > 0, h > 0 else { return [] }
+        guard let gray = ImageUtils.renderGray(cgImage: img, width: w, height: h) else { return [] }
+
+        // Estimate background luminance from the top and bottom border rows.
+        var bgSum: Int = 0
+        for x in 0..<w {
+            bgSum += Int(gray[x]) + Int(gray[(h - 1) * w + x])
+        }
+        let bg = Float(bgSum) / Float(max(1, 2 * w))
+
+        var profile = [Float](repeating: 0, count: w)
+        let invH = 1.0 / Float(h)
+        for x in 0..<w {
+            var acc: Float = 0
+            for y in 0..<h {
+                acc += abs(Float(gray[y * w + x]) - bg)
+            }
+            profile[x] = acc * invH
+        }
+        return profile
+    }
+
+    /// Merges two overlapping OCR chunk strings while tolerating up to 2 corrupted edge glyphs
+    /// caused by a crop boundary cutting through a character.
+    public static func mergeOverlappingText(_ left: String, _ right: String) -> String {
         guard !left.isEmpty else { return right }
         guard !right.isEmpty else { return left }
         let lChars = Array(left)
         let rChars = Array(right)
-        let maxCheck = min(8, lChars.count, rChars.count)
-        for k in stride(from: maxCheck, through: 1, by: -1) {
-            if lChars[(lChars.count - k)...].elementsEqual(rChars[..<k]) {
-                return left + String(rChars[k...])
+
+        // Exact boundary suffix-prefix match first (covers short 1-char overlaps when clean).
+        let maxExact = min(16, lChars.count, rChars.count)
+        var bestScore = Int.min
+        var bestTrimL = 0
+        var bestTrimR = 0
+        var bestK = 0
+
+        let maxTrim = 2
+        for trimL in 0...min(maxTrim, max(0, lChars.count - 1)) {
+            let lEnd = lChars.count - trimL
+            for trimR in 0...min(maxTrim, max(0, rChars.count - 1)) {
+                let rAvail = rChars.count - trimR
+                let maxK = min(maxExact, lEnd, rAvail)
+                let minK = (trimL == 0 && trimR == 0) ? 1 : 2
+                guard maxK >= minK else { continue }
+                for k in stride(from: maxK, through: minK, by: -1) {
+                    if lChars[(lEnd - k)..<lEnd].elementsEqual(rChars[trimR..<(trimR + k)]) {
+                        // Prefer longer exact anchors and penalize edge trims.
+                        let score = k * 10 - (trimL + trimR) * 3
+                        if score > bestScore {
+                            bestScore = score
+                            bestTrimL = trimL
+                            bestTrimR = trimR
+                            bestK = k
+                        }
+                        break
+                    }
+                }
             }
+        }
+
+        if bestK > 0 {
+            let prefix = String(lChars[..<(lChars.count - bestTrimL)])
+            let suffix = String(rChars[(bestTrimR + bestK)...])
+            return prefix + suffix
         }
         return left + right
     }

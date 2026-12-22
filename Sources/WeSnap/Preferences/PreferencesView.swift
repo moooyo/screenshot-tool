@@ -235,9 +235,9 @@ struct PreferencesView: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
-                    Slider(value: $model.privacyThreshold, in: 0.25...0.75, step: 0.05)
+                    Slider(value: $model.privacyThreshold, in: 0.25...0.80, step: 0.05)
                         .labelsHidden()
-                    Text("Higher values reduce false hits on regular message text (recommended: 0.45).")
+                    Text("Higher values reduce false hits on regular message text (recommended: 0.55).")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

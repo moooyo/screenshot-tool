@@ -13,8 +13,8 @@ public enum PrivacyCategory: Int, CaseIterable, Sendable {
         switch self {
         case .avatar: return "Avatar"
         case .nickname: return "Nickname"
-        case .qrOrCode: return "Code"
-        case .sensitiveId: return "ID"
+        case .qrOrCode: return "Face"
+        case .sensitiveId: return "Code/ID"
         case .chatText: return "Text"
         }
     }
@@ -47,13 +47,14 @@ public final class PrivacyDetector: @unchecked Sendable {
     }
 
     /// Runs `PrivacyDetectV8.0.26` on `cgImage`.
-    /// Default categories `[.avatar, .nickname]` match WeChat's one-click chat privacy redaction
-    /// with a default threshold of `0.45` to avoid false-positive hits on regular body text.
+    /// Default categories enable avatars, nicknames, faces, and sensitive codes/IDs (QR, barcodes,
+    /// phone numbers, emails) while keeping general chat text off unless explicitly toggled.
+    /// Default threshold `0.55` cleanly separates real nicknames/sensitive items from body-text noise.
     public func detect(
         in cgImage: CGImage,
-        confidenceThreshold: Float = 0.45,
+        confidenceThreshold: Float = 0.55,
         iouThreshold: Float = 0.50,
-        defaultEnabledCategories: Set<PrivacyCategory> = [.avatar, .nickname]
+        defaultEnabledCategories: Set<PrivacyCategory> = [.avatar, .nickname, .qrOrCode, .sensitiveId]
     ) throws -> [PrivacyRegion] {
         let model = try registry.model(for: .privacyDetect)
         guard let lb = ImageUtils.letterboxTopLeftRGBA(cgImage: cgImage, dstSize: inputSize, fillGray: 0) else {

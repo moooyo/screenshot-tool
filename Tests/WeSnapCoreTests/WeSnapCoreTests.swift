@@ -192,8 +192,14 @@ struct WeSnapCoreTests {
         #expect(abs(stitcher.height - (beforeUndoH - 140)) <= 4)
     }
 
-    @Test("OCREngine handles extra-wide text lines via overlapping chunk tiling")
+    @Test("OCREngine handles extra-wide text lines via overlapping chunk tiling without boundary corruption")
     func testOCREngineWideLineTiling() throws {
+        // Unit-test edge-tolerant overlap merging (e.g. a bisected glyph at chunk boundary)
+        let mergedCorrupt = OCREngine.mergeOverlappingText("太棒了！贴图窗口支持滚斩", "窗口支持滚轮缩放和透明度调节吗？")
+        #expect(mergedCorrupt == "太棒了！贴图窗口支持滚轮缩放和透明度调节吗？")
+        let mergedBothEdges = OCREngine.mergeOverlappingText("测试分块识别拼X", "Y识别拼接效果13812345678")
+        #expect(mergedBothEdges == "测试分块识别拼接效果13812345678")
+
         guard ModelRegistry.shared.availableModels()[.textRec] == true else { return }
         let W = 1200, H = 44
         let cs = CGColorSpaceCreateDeviceRGB()
@@ -206,7 +212,7 @@ struct WeSnapCoreTests {
         ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        let wideText = "这是一段超宽的长文本行用于测试分块识别拼接效果 13812345678 zhangwei@company.com 结束标记XYZ"
+        let wideText = "太棒了！贴图窗口支持滚轮缩放和透明度调节吗？ 13812345678 zhangwei@company.com 结束标记XYZ"
         (wideText as NSString).draw(
             at: CGPoint(x: 12, y: 8),
             withAttributes: [.font: NSFont.systemFont(ofSize: 22), .foregroundColor: NSColor.black]
@@ -216,23 +222,29 @@ struct WeSnapCoreTests {
 
         let engine = OCREngine()
         let (recognized, _) = try engine.recognizeLine(lineCG)
+        #expect(recognized.contains("支持滚轮缩放"), "Wide line had boundary corruption: \(recognized)")
         #expect(recognized.contains("13812345678"), "Wide line missing phone number: \(recognized)")
         #expect(recognized.contains("zhangwei@company.com"), "Wide line missing email: \(recognized)")
         #expect(recognized.contains("结束标记") && recognized.uppercased().contains("XYZ"), "Wide line truncated tail: \(recognized)")
     }
 
-    @Test("PrivacyDetector CoreML detects avatars & nicknames accurately")
+    @Test("PrivacyDetector CoreML detects avatars, nicknames, and sensitive codes with clean default categories")
     func testPrivacyDetectorCoreML() throws {
         guard ModelRegistry.shared.availableModels()[.privacyDetect] == true else {
             return // Skip cleanly if models have not been converted yet
         }
         let chat = Self.makeSyntheticChatImage()
         let detector = PrivacyDetector()
-        let regions = try detector.detect(in: chat, confidenceThreshold: 0.45)
+        let regions = try detector.detect(in: chat)
         let avatars = regions.filter { $0.category == .avatar }
         let nicknames = regions.filter { $0.category == .nickname }
         #expect(avatars.count >= 3, "Expected at least 3 avatars, got \(avatars.count)")
         #expect(nicknames.count >= 2, "Expected at least 2 nicknames, got \(nicknames.count)")
+        #expect(avatars.allSatisfy { $0.enabled })
+        #expect(nicknames.allSatisfy { $0.enabled })
+        // General chatText stays disabled by default, while sensitive Code/ID regions are enabled by default.
+        #expect(regions.filter { $0.category == .chatText }.allSatisfy { !$0.enabled })
+        #expect(regions.filter { $0.category == .sensitiveId }.allSatisfy { $0.enabled })
     }
 
     @Test("OCREngine CoreML recognizes Chinese & digits end-to-end")

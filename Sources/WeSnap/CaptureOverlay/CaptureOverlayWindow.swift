@@ -16,7 +16,7 @@ final class CaptureOverlayController: NSObject {
     var onPinImage: ((CGImage, CGRect) -> Void)?
     var onStartLongScreenshot: ((CapturedDisplay, CGRect) -> Void)?
 
-    init(display: CapturedDisplay, privacyThreshold: Float = 0.45, autoStartLongScreenshot: Bool = false) {
+    init(display: CapturedDisplay, privacyThreshold: Float = 0.55, autoStartLongScreenshot: Bool = false) {
         self.state = CaptureSessionState(
             display: display,
             privacyThreshold: privacyThreshold,

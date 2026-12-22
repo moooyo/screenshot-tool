@@ -89,7 +89,7 @@ public final class WeSnapSettings: @unchecked Sendable {
     public var privacyConfidenceThreshold: Double {
         get {
             let v = defaults.double(forKey: Keys.privacyThreshold)
-            return v > 0 ? v : 0.45
+            return v > 0 ? v : 0.55
         }
         set { defaults.set(newValue, forKey: Keys.privacyThreshold) }
     }
