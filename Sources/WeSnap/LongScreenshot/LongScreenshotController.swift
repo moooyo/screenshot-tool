@@ -209,13 +209,16 @@ final class LongScreenshotController {
     }
 
     private func undoLastFrame() {
+        // Pause live capture first so the polling loop does not immediately re-stitch the reverted viewport.
+        state.isCapturing = false
+        state.autoScrollEnabled = false
         if stitcher.undoLastStep() {
             state.frameCount = stitcher.frameCount
             state.totalHeight = stitcher.height
             state.canUndo = stitcher.canUndo
             state.trimTopPx = min(state.trimTopPx, Double(max(0, stitcher.height / 2)))
             state.trimBottomPx = min(state.trimBottomPx, Double(max(0, stitcher.height / 2)))
-            state.warningBanner = "Undid last scroll step"
+            state.warningBanner = "Undid last scroll step (paused)"
             refreshPreviewImage()
         }
     }

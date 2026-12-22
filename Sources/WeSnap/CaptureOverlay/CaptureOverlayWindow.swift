@@ -63,7 +63,7 @@ final class CaptureOverlayController: NSObject {
             onCancel: { [weak self] in self?.close() },
             onNeedsRedraw: { [weak self] in
                 self?.canvasView.needsDisplay = true
-                self?.layoutToolbar()
+                DispatchQueue.main.async { self?.layoutToolbar() }
             }
         )
         let host = NSHostingView(rootView: toolbarView)
@@ -88,6 +88,12 @@ final class CaptureOverlayController: NSObject {
         }
         panel.orderOut(nil)
         onFinish?()
+    }
+
+    private func selectTool(_ tool: AnnotationTool) {
+        state.activeTool = (state.activeTool == tool) ? .none : tool
+        canvasView.needsDisplay = true
+        DispatchQueue.main.async { self.layoutToolbar() }
     }
 
     private func layoutToolbar() {
@@ -240,13 +246,29 @@ final class CaptureOverlayController: NSObject {
                 return nil
             }
             if flags.isEmpty, self.state.isSelectionConfirmed {
-                switch event.charactersIgnoringModifiers?.lowercased() {
+                let ch = event.charactersIgnoringModifiers?.lowercased()
+                switch ch {
+                case "1": self.selectTool(.rectangle); return nil
+                case "2": self.selectTool(.ellipse); return nil
+                case "3": self.selectTool(.arrow); return nil
+                case "4": self.selectTool(.pen); return nil
+                case "5": self.selectTool(.highlighter); return nil
+                case "6": self.selectTool(.text); return nil
+                case "7": self.selectTool(.counter); return nil
+                case "8": self.selectTool(.mosaic); return nil
+                case "9": self.selectTool(.blur); return nil
                 case "p":
                     self.pinAndClose(); return nil
                 case "m":
-                    self.state.toggleAutoPrivacy(); self.canvasView.needsDisplay = true; self.layoutToolbar(); return nil
+                    self.state.toggleAutoPrivacy()
+                    self.canvasView.needsDisplay = true
+                    DispatchQueue.main.async { self.layoutToolbar() }
+                    return nil
                 case "o":
-                    self.state.runOCR(); self.canvasView.needsDisplay = true; self.layoutToolbar(); return nil
+                    self.state.runOCR()
+                    self.canvasView.needsDisplay = true
+                    DispatchQueue.main.async { self.layoutToolbar() }
+                    return nil
                 default:
                     break
                 }
