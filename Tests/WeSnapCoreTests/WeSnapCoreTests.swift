@@ -249,6 +249,45 @@ struct WeSnapCoreTests {
         #expect(result.fullText.contains("zhangwei@company.com"), "OCR output missing email: \(result.fullText)")
     }
 
+    @Test("WeSnapSettings persists custom hotkeys, default save folder, and quickSave")
+    func testSettingsAndQuickSave() throws {
+        let suiteName = "com.moooyo.wesnap.test.\(UUID().uuidString)"
+        let ud = UserDefaults(suiteName: suiteName)!
+        defer { ud.removePersistentDomain(forName: suiteName) }
+
+        let settings = WeSnapSettings(defaults: ud)
+        #expect(settings.captureHotKey == .defaultCapture)
+        #expect(settings.longScreenshotHotKey == .defaultLongScreenshot)
+
+        let customMods = HotKeyDescriptor.carbonModifiers(from: [.control, .option])
+        let customHK = HotKeyDescriptor(keyCode: 1, modifiers: customMods) // S
+        #expect(customHK.displayString == "⌃⌥S")
+        settings.captureHotKey = customHK
+        #expect(settings.captureHotKey == customHK)
+
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("wesnap_save_test_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        settings.defaultSaveDirectory = tmpDir
+        settings.saveFormat = .png
+        settings.autoSaveWithoutDialog = true
+        #expect(settings.defaultSaveDirectory.path == tmpDir.path)
+
+        let img = Self.makeQRTestImage(payload: "test", qrPixelSize: 80)
+        let saved1 = try settings.quickSave(img, prefix: "QA")
+        let saved2 = try settings.quickSave(img, prefix: "QA")
+        #expect(FileManager.default.fileExists(atPath: saved1.path))
+        #expect(FileManager.default.fileExists(atPath: saved2.path))
+        #expect(saved1.path != saved2.path)
+        #expect(saved1.pathExtension == "png")
+
+        settings.saveFormat = .jpg
+        let savedJpg = try settings.quickSave(img, prefix: "QA")
+        #expect(savedJpg.pathExtension == "jpg")
+        #expect(FileManager.default.fileExists(atPath: savedJpg.path))
+    }
+
     @Test("QBarEngine CoreML + DeepSR decodes QR codes")
     func testQBarEngineCoreML() throws {
         let avail = ModelRegistry.shared.availableModels()

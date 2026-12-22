@@ -162,14 +162,20 @@ final class PinWindowController: NSObject, NSWindowDelegate {
     }
 
     func saveImage() {
+        let settings = WeSnapSettings.shared
+        if settings.autoSaveWithoutDialog {
+            if let saved = try? settings.quickSave(displayedImage, prefix: "WeSnap_Pin") {
+                contentView.showToast("Saved \(saved.lastPathComponent)")
+                return
+            }
+        }
         let sp = NSSavePanel()
-        sp.allowedContentTypes = [.png, .jpeg]
-        let f = DateFormatter()
-        f.dateFormat = "yyyyMMdd_HHmmss"
-        sp.nameFieldStringValue = "WeSnap_Pin_\(f.string(from: Date())).png"
+        sp.allowedContentTypes = settings.saveFormat == .png ? [.png, .jpeg] : [.jpeg, .png]
+        sp.directoryURL = settings.defaultSaveDirectory
+        sp.nameFieldStringValue = settings.suggestedFilename(prefix: "WeSnap_Pin")
         if sp.runModal() == .OK, let url = sp.url {
             try? ImageUtils.save(displayedImage, to: url)
-            contentView.showToast("Saved PNG")
+            contentView.showToast("Saved \(url.lastPathComponent)")
         }
     }
 

@@ -18,9 +18,12 @@ struct WeSnapMain {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var statusMenu: NSMenu?
+    private var captureMenuItem: NSMenuItem?
+    private var longCaptureMenuItem: NSMenuItem?
     private var restoreClickThroughItem: NSMenuItem?
     private var closeAllPinsItem: NSMenuItem?
     private let hotKeyManager = GlobalHotKeyManager()
+    private var hotKeyObserver: NSObjectProtocol?
     private var activeOverlay: CaptureOverlayController?
     private var activeLongScreenshot: LongScreenshotController?
     private var pinControllers: [PinWindowController] = []
@@ -29,6 +32,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupStatusBar()
         registerHotKeys()
+        hotKeyObserver = NotificationCenter.default.addObserver(
+            forName: .weSnapHotKeysDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.registerHotKeys()
+            }
+        }
 
         // Optional CLI flag `--capture` to open capture overlay immediately (handy for automation/testing).
         if CommandLine.arguments.contains("--capture") {
@@ -48,9 +60,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             btn.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "WeSnap")
             btn.image?.isTemplate = true
         }
+        let settings = WeSnapSettings.shared
         let menu = NSMenu()
-        menu.addItem(withTitle: "Capture Screenshot (⌘⇧A)", action: #selector(menuCapture), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Scrolling Long Screenshot (⌘⇧L)", action: #selector(menuLongCapture), keyEquivalent: "").target = self
+        let capItem = NSMenuItem(
+            title: "Capture Screenshot (\(settings.captureHotKey.displayString))",
+            action: #selector(menuCapture),
+            keyEquivalent: ""
+        )
+        capItem.target = self
+        menu.addItem(capItem)
+        captureMenuItem = capItem
+
+        let longItem = NSMenuItem(
+            title: "Scrolling Long Screenshot (\(settings.longScreenshotHotKey.displayString))",
+            action: #selector(menuLongCapture),
+            keyEquivalent: ""
+        )
+        longItem.target = self
+        menu.addItem(longItem)
+        longCaptureMenuItem = longItem
+
         menu.addItem(withTitle: "Pin Clipboard Image", action: #selector(menuPinClipboard), keyEquivalent: "").target = self
 
         let restoreGhost = NSMenuItem(title: "Restore Click-Through Pins", action: #selector(menuRestoreClickThrough), keyEquivalent: "")
@@ -75,12 +104,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func registerHotKeys() {
-        hotKeyManager.register(.defaultCapture) { [weak self] in
+        let settings = WeSnapSettings.shared
+        hotKeyManager.unregisterAll()
+        hotKeyManager.register(settings.captureHotKey) { [weak self] in
             self?.startCapture()
         }
-        hotKeyManager.register(.defaultLongScreenshot) { [weak self] in
+        hotKeyManager.register(settings.longScreenshotHotKey) { [weak self] in
             self?.startCapture(immediateLongScreenshotHint: true)
         }
+        captureMenuItem?.title = "Capture Screenshot (\(settings.captureHotKey.displayString))"
+        longCaptureMenuItem?.title = "Scrolling Long Screenshot (\(settings.longScreenshotHotKey.displayString))"
     }
 
     func startCapture(immediateLongScreenshotHint: Bool = false) {
@@ -94,8 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             do {
                 let display = try await ScreenCaptureService.captureActiveDisplay(excludingOwnPID: true)
-                let stored = UserDefaults.standard.double(forKey: "privacyConfidenceThreshold")
-                let thresh = stored > 0 ? Float(stored) : 0.45
+                let thresh = Float(WeSnapSettings.shared.privacyConfidenceThreshold)
                 let ctrl = CaptureOverlayController(
                     display: display,
                     privacyThreshold: thresh,
@@ -176,7 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let win = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 500, height: 740),
+            contentRect: CGRect(x: 0, y: 0, width: 520, height: 760),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false

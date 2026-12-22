@@ -294,11 +294,16 @@ final class LongScreenshotController {
         state.isCapturing = false
         state.autoScrollEnabled = false
         guard let img = makeTrimmedImage() else { stopAndClose(); return }
+        let settings = WeSnapSettings.shared
+        if settings.autoSaveWithoutDialog {
+            _ = try? settings.quickSave(img, prefix: "WeSnap_Long")
+            stopAndClose()
+            return
+        }
         let sp = NSSavePanel()
-        sp.allowedContentTypes = [.png, .jpeg]
-        let f = DateFormatter()
-        f.dateFormat = "yyyyMMdd_HHmmss"
-        sp.nameFieldStringValue = "WeSnap_Long_\(f.string(from: Date())).png"
+        sp.allowedContentTypes = settings.saveFormat == .png ? [.png, .jpeg] : [.jpeg, .png]
+        sp.directoryURL = settings.defaultSaveDirectory
+        sp.nameFieldStringValue = settings.suggestedFilename(prefix: "WeSnap_Long")
         if sp.runModal() == .OK, let url = sp.url {
             try? ImageUtils.save(img, to: url)
         }

@@ -6,17 +6,87 @@ import WeSnapCore
 @MainActor
 @Observable
 final class PreferencesModel {
-    var privacyThreshold: Double {
-        didSet { UserDefaults.standard.set(privacyThreshold, forKey: "privacyConfidenceThreshold") }
+    private let settings = WeSnapSettings.shared
+
+    var captureHotKey: HotKeyDescriptor {
+        didSet { settings.captureHotKey = captureHotKey }
     }
+    var longScreenshotHotKey: HotKeyDescriptor {
+        didSet { settings.longScreenshotHotKey = longScreenshotHotKey }
+    }
+    var saveDirectoryURL: URL {
+        didSet { settings.defaultSaveDirectory = saveDirectoryURL }
+    }
+    var autoSaveWithoutDialog: Bool {
+        didSet { settings.autoSaveWithoutDialog = autoSaveWithoutDialog }
+    }
+    var saveFormat: SaveImageFormat {
+        didSet { settings.saveFormat = saveFormat }
+    }
+    var privacyThreshold: Double {
+        didSet { settings.privacyConfidenceThreshold = privacyThreshold }
+    }
+
+    var hotKeyConflictWarning: String?
     var modelStatus: [WeSnapModelKind: Bool]
     var hasPermission: Bool
 
     init() {
-        let saved = UserDefaults.standard.double(forKey: "privacyConfidenceThreshold")
-        self.privacyThreshold = saved > 0 ? saved : 0.45
+        self.captureHotKey = settings.captureHotKey
+        self.longScreenshotHotKey = settings.longScreenshotHotKey
+        self.saveDirectoryURL = settings.defaultSaveDirectory
+        self.autoSaveWithoutDialog = settings.autoSaveWithoutDialog
+        self.saveFormat = settings.saveFormat
+        self.privacyThreshold = settings.privacyConfidenceThreshold
         self.modelStatus = ModelRegistry.shared.availableModels()
         self.hasPermission = ScreenCaptureService.hasScreenRecordingPermission()
+    }
+
+    func updateCaptureHotKey(_ hk: HotKeyDescriptor) {
+        if hk == longScreenshotHotKey {
+            hotKeyConflictWarning = "Shortcut \(hk.displayString) is already used by Long Screenshot."
+            return
+        }
+        hotKeyConflictWarning = nil
+        captureHotKey = hk
+    }
+
+    func updateLongScreenshotHotKey(_ hk: HotKeyDescriptor) {
+        if hk == captureHotKey {
+            hotKeyConflictWarning = "Shortcut \(hk.displayString) is already used by Capture Screenshot."
+            return
+        }
+        hotKeyConflictWarning = nil
+        longScreenshotHotKey = hk
+    }
+
+    func resetHotKeys() {
+        hotKeyConflictWarning = nil
+        settings.resetHotKeysToDefault()
+        captureHotKey = settings.captureHotKey
+        longScreenshotHotKey = settings.longScreenshotHotKey
+    }
+
+    func chooseSaveDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = saveDirectoryURL
+        panel.prompt = "Choose Folder"
+        if panel.runModal() == .OK, let url = panel.url {
+            saveDirectoryURL = url
+        }
+    }
+
+    func resetSaveDirectory() {
+        settings.resetSaveDirectoryToDefault()
+        saveDirectoryURL = settings.defaultSaveDirectory
+    }
+
+    func revealSaveDirectory() {
+        NSWorkspace.shared.activateFileViewerSelecting([saveDirectoryURL])
     }
 
     func refresh() {
@@ -34,9 +104,62 @@ struct PreferencesView: View {
 
     var body: some View {
         Form {
-            Section("Shortcuts") {
-                LabeledContent("Capture Screenshot", value: HotKeyDescriptor.defaultCapture.displayString)
-                LabeledContent("Long Screenshot", value: HotKeyDescriptor.defaultLongScreenshot.displayString)
+            Section("Global Shortcuts") {
+                LabeledContent("Capture Screenshot") {
+                    HotKeyRecorderView(hotKey: model.captureHotKey) { hk in
+                        model.updateCaptureHotKey(hk)
+                    }
+                    .frame(width: 136, height: 24)
+                }
+                LabeledContent("Scrolling Long Screenshot") {
+                    HotKeyRecorderView(hotKey: model.longScreenshotHotKey) { hk in
+                        model.updateLongScreenshotHotKey(hk)
+                    }
+                    .frame(width: 136, height: 24)
+                }
+                if let warn = model.hotKeyConflictWarning {
+                    Text(warn)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                HStack {
+                    Text("Click a shortcut to record (Esc cancels)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Reset Defaults") {
+                        model.resetHotKeys()
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            Section("Saving") {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Default Folder")
+                        Spacer()
+                        Button("Reveal") { model.revealSaveDirectory() }
+                            .controlSize(.small)
+                        Button("Choose…") { model.chooseSaveDirectory() }
+                            .controlSize(.small)
+                    }
+                    Text(model.saveDirectoryURL.path)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+
+                Toggle("Quick Save directly to folder (skip Save dialog)", isOn: $model.autoSaveWithoutDialog)
+
+                Picker("Image Format", selection: $model.saveFormat) {
+                    ForEach(SaveImageFormat.allCases) { fmt in
+                        Text(fmt.displayName).tag(fmt)
+                    }
+                }
+                .pickerStyle(.segmented)
             }
 
             Section("Auto Privacy Redaction (PrivacyDetectV8)") {
@@ -98,6 +221,6 @@ struct PreferencesView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 500, height: 740)
+        .frame(width: 520, height: 760)
     }
 }

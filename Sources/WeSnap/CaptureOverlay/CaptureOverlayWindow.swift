@@ -146,13 +146,21 @@ final class CaptureOverlayController: NSObject {
         canvasView.commitPendingTextIfNeeded()
         guard let img = state.finalRenderedImage() else { return }
 
+        let settings = WeSnapSettings.shared
+        if settings.autoSaveWithoutDialog {
+            if let savedURL = try? settings.quickSave(img, prefix: "WeSnap") {
+                state.statusMessage = "Saved \(savedURL.lastPathComponent)"
+                close()
+                return
+            }
+        }
+
         // Temporarily lower overlay level so NSSavePanel appears cleanly above it.
         panel.level = .floating
         let savePanel = NSSavePanel()
-        savePanel.allowedContentTypes = [.png, .jpeg]
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd_HHmmss"
-        savePanel.nameFieldStringValue = "WeSnap_\(formatter.string(from: Date())).png"
+        savePanel.allowedContentTypes = settings.saveFormat == .png ? [.png, .jpeg] : [.jpeg, .png]
+        savePanel.directoryURL = settings.defaultSaveDirectory
+        savePanel.nameFieldStringValue = settings.suggestedFilename(prefix: "WeSnap")
 
         let resp = savePanel.runModal()
         if resp == .OK, let url = savePanel.url {
