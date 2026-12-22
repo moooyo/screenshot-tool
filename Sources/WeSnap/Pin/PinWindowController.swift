@@ -1,21 +1,37 @@
 import AppKit
 import CoreGraphics
+import CoreImage
 import UniformTypeIdentifiers
 import WeSnapCore
 
-/// Floating always-on-top desktop Pin window (supports dragging, scroll zoom, Option+scroll opacity,
-/// and right-click Copy / Save / Auto Privacy / Offline OCR / QBar Scan).
+/// Floating desktop Pin window with:
+/// - Minimal idle chrome + hover mini action bar (Auto Privacy, OCR, Copy, Close)
+/// - Scroll-wheel & trackpad pinch zoom, Option+scroll opacity, live HUD toast
+/// - Interactive inline OCR highlight overlay (click any line to copy)
+/// - Auto Privacy Mosaic / Blur / Solid toggle, QBar QR scan, 90° rotate, horizontal flip,
+///   always-on-top toggle, and Ghost (click-through) mode.
 @MainActor
 final class PinWindowController: NSObject, NSWindowDelegate {
     private let panel: KeyablePanel
-    private let imageView: PinImageView
+    private let contentView: PinCanvasView
+
     private var baseImage: CGImage
     private var displayedImage: CGImage
-    private var privacyApplied = false
+    private var originalSize: CGSize
     private var scale: CGFloat = 1.0
-    private let originalSize: CGSize
+    private var rotationDegrees: Int = 0
+    private var flippedHorizontally: Bool = false
+
+    private var privacyRegions: [PrivacyRegion]?
+    private var privacyApplied: Bool = false
+    private var privacyStyle: RedactionStyle = .mosaic
+
+    fileprivate var ocrResult: OCRResult?
+    fileprivate var isAlwaysOnTop: Bool = true
+    private(set) var isClickThrough: Bool = false
 
     var onClose: ((PinWindowController) -> Void)?
+    var onClickThroughChanged: (() -> Void)?
 
     init(image: CGImage, initialFrame: CGRect) {
         self.baseImage = image
@@ -36,21 +52,15 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         p.isMovableByWindowBackground = true
         self.panel = p
 
-        let iv = PinImageView(frame: CGRect(origin: .zero, size: initialFrame.size))
-        iv.autoresizingMask = [.width, .height]
-        iv.imageScaling = .scaleAxesIndependently
-        iv.wantsLayer = true
-        iv.layer?.cornerRadius = 6
-        iv.layer?.masksToBounds = true
-        iv.layer?.borderWidth = 1.5
-        iv.layer?.borderColor = NSColor(srgbRed: 0.03, green: 0.76, blue: 0.38, alpha: 0.75).cgColor
-        iv.image = NSImage(cgImage: image, size: initialFrame.size)
-        self.imageView = iv
+        let cv = PinCanvasView(frame: CGRect(origin: .zero, size: initialFrame.size))
+        cv.autoresizingMask = [.width, .height]
+        self.contentView = cv
 
         super.init()
         p.delegate = self
-        p.contentView = iv
-        iv.owner = self
+        p.contentView = cv
+        cv.owner = self
+        cv.updateImage(image)
     }
 
     func show() {
@@ -62,20 +72,54 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         onClose?(self)
     }
 
+    func setClickThrough(_ enabled: Bool) {
+        isClickThrough = enabled
+        panel.ignoresMouseEvents = enabled
+        if enabled {
+            if panel.alphaValue > 0.85 {
+                panel.alphaValue = 0.65
+            }
+            contentView.setHovered(false)
+            contentView.showToast("Click-through ON (restore from menu bar)")
+        } else {
+            if panel.alphaValue < 0.9 {
+                panel.alphaValue = 1.0
+            }
+            contentView.showToast("Click-through OFF")
+        }
+        onClickThroughChanged?()
+    }
+
+    func toggleAlwaysOnTop() {
+        isAlwaysOnTop.toggle()
+        panel.level = isAlwaysOnTop ? .floating : .normal
+        contentView.showToast(isAlwaysOnTop ? "Pinned on top" : "Normal window level")
+    }
+
     func handleScroll(deltaY: CGFloat, optionPressed: Bool) {
         if optionPressed {
-            let newAlpha = max(0.2, min(1.0, panel.alphaValue + deltaY * 0.02))
+            let newAlpha = max(0.2, min(1.0, panel.alphaValue + deltaY * 0.018))
             panel.alphaValue = newAlpha
+            contentView.showToast("Opacity \(Int((newAlpha * 100).rounded()))%")
             return
         }
         let factor: CGFloat = deltaY > 0 ? 1.06 : 0.94
-        let nextScale = max(0.25, min(4.0, scale * factor))
-        guard abs(nextScale - scale) > 0.001 else { return }
+        applyScale(scale * factor)
+    }
+
+    func handleMagnify(magnification: CGFloat) {
+        applyScale(scale * (1.0 + magnification))
+    }
+
+    private func applyScale(_ target: CGFloat) {
+        let nextScale = max(0.2, min(4.0, target))
+        guard abs(nextScale - scale) > 0.002 else { return }
         scale = nextScale
 
         let cur = panel.frame
-        let newW = (originalSize.width * scale).rounded()
-        let newH = (originalSize.height * scale).rounded()
+        let baseSz = currentOrientedSize()
+        let newW = (baseSz.width * scale).rounded()
+        let newH = (baseSz.height * scale).rounded()
         let newFrame = CGRect(
             x: cur.midX - newW / 2,
             y: cur.midY - newH / 2,
@@ -83,86 +127,395 @@ final class PinWindowController: NSObject, NSWindowDelegate {
             height: newH
         )
         panel.setFrame(newFrame, display: true)
+        contentView.showToast("\(Int((scale * 100).rounded()))%")
+    }
+
+    func rotateClockwise90() {
+        rotationDegrees = (rotationDegrees + 90) % 360
+        ocrResult = nil
+        rebuildDisplayedImage()
+        resizePanelForCurrentOrientation()
+        contentView.showToast("Rotated \(rotationDegrees)°")
+    }
+
+    func toggleFlipHorizontal() {
+        flippedHorizontally.toggle()
+        ocrResult = nil
+        rebuildDisplayedImage()
+        contentView.showToast(flippedHorizontally ? "Flipped horizontally" : "Unflipped")
+    }
+
+    func resetView() {
+        scale = 1.0
+        rotationDegrees = 0
+        flippedHorizontally = false
+        panel.alphaValue = 1.0
+        if isClickThrough { setClickThrough(false) }
+        rebuildDisplayedImage()
+        resizePanelForCurrentOrientation()
+        contentView.showToast("Reset 100%")
     }
 
     func copyImage() {
         ImageUtils.copyToPasteboard(displayedImage)
+        contentView.showToast("Copied image")
     }
 
     func saveImage() {
         let sp = NSSavePanel()
         sp.allowedContentTypes = [.png, .jpeg]
-        sp.nameFieldStringValue = "WeSnap_Pin.png"
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd_HHmmss"
+        sp.nameFieldStringValue = "WeSnap_Pin_\(f.string(from: Date())).png"
         if sp.runModal() == .OK, let url = sp.url {
             try? ImageUtils.save(displayedImage, to: url)
+            contentView.showToast("Saved PNG")
         }
     }
 
-    func toggleAutoPrivacy() {
-        if privacyApplied {
-            displayedImage = baseImage
+    func toggleAutoPrivacy(style: RedactionStyle? = nil) {
+        if let style {
+            privacyStyle = style
+            if privacyApplied {
+                rebuildDisplayedImage()
+                contentView.showToast("Privacy: \(style.title)")
+                return
+            }
+        }
+        if privacyApplied && style == nil {
             privacyApplied = false
-            imageView.image = NSImage(cgImage: displayedImage, size: originalSize)
+            rebuildDisplayedImage()
+            contentView.showToast("Auto privacy off")
             return
         }
+        if privacyRegions != nil {
+            privacyApplied = true
+            rebuildDisplayedImage()
+            contentView.showToast("Privacy: \(privacyStyle.title)")
+            return
+        }
+
+        contentView.showToast("Detecting privacy areas...")
         let src = baseImage
+        let stored = UserDefaults.standard.double(forKey: "privacyConfidenceThreshold")
+        let thresh = stored > 0 ? Float(stored) : 0.45
         Task.detached(priority: .userInitiated) {
             let detector = PrivacyDetector()
-            guard let regions = try? detector.detect(in: src, confidenceThreshold: 0.45) else { return }
-            let masked = AnnotationRenderer.render(
-                baseImage: src,
-                annotations: [],
-                privacyRegions: regions,
-                privacyStyle: .mosaic
-            )
+            guard let regions = try? detector.detect(in: src, confidenceThreshold: thresh) else {
+                await MainActor.run { self.contentView.showToast("Privacy model unavailable") }
+                return
+            }
             await MainActor.run {
-                self.displayedImage = masked
+                self.privacyRegions = regions
                 self.privacyApplied = true
-                self.imageView.image = NSImage(cgImage: masked, size: self.originalSize)
+                self.rebuildDisplayedImage()
+                let count = regions.filter(\.enabled).count
+                self.contentView.showToast(count > 0 ? "Masked \(count) privacy areas" : "No avatars/nicknames found")
             }
         }
     }
 
-    func runOCRAndCopy() {
+    func toggleOCR() {
+        if ocrResult != nil {
+            ocrResult = nil
+            contentView.needsDisplay = true
+            contentView.showToast("OCR overlay off")
+            return
+        }
+        contentView.showToast("Running offline OCR...")
         let src = displayedImage
         Task.detached(priority: .userInitiated) {
             let engine = OCREngine()
-            guard let res = try? engine.recognize(in: src), !res.fullText.isEmpty else { return }
+            guard let res = try? engine.recognize(in: src, detectParagraphs: true) else {
+                await MainActor.run { self.contentView.showToast("OCR model unavailable") }
+                return
+            }
             await MainActor.run {
-                ImageUtils.copyTextToPasteboard(res.fullText)
+                if res.lines.isEmpty {
+                    self.contentView.showToast("No text detected")
+                } else {
+                    self.ocrResult = res
+                    self.contentView.needsDisplay = true
+                    ImageUtils.copyTextToPasteboard(res.fullText)
+                    self.contentView.showToast("Copied \(res.lines.count) OCR lines (click any line)")
+                }
             }
         }
     }
 
-    func runQBarAndCopy() {
+    func runQBarScan() {
+        contentView.showToast("Scanning QR...")
         let src = displayedImage
         Task.detached(priority: .userInitiated) {
             let engine = QBarEngine()
-            guard let hits = try? engine.scan(in: src), let first = hits.first else { return }
+            guard let hits = try? engine.scan(in: src) else {
+                await MainActor.run { self.contentView.showToast("QBar unavailable") }
+                return
+            }
             await MainActor.run {
+                guard let first = hits.first else {
+                    self.contentView.showToast("No QR / barcode found")
+                    return
+                }
                 ImageUtils.copyTextToPasteboard(first.payload)
+                let preview = first.payload.count > 32 ? String(first.payload.prefix(32)) + "…" : first.payload
+                self.contentView.showToast("Copied QR: \(preview)")
             }
         }
     }
 
-    func resetZoom() {
-        scale = 1.0
-        panel.alphaValue = 1.0
+    func copyOCRLine(_ line: OCRLine) {
+        ImageUtils.copyTextToPasteboard(line.text)
+        let preview = line.text.count > 28 ? String(line.text.prefix(28)) + "…" : line.text
+        contentView.showToast("Copied: \(preview)")
+    }
+
+    private func currentOrientedSize() -> CGSize {
+        (rotationDegrees == 90 || rotationDegrees == 270)
+            ? CGSize(width: originalSize.height, height: originalSize.width)
+            : originalSize
+    }
+
+    private func resizePanelForCurrentOrientation() {
         let cur = panel.frame
+        let baseSz = currentOrientedSize()
+        let newW = (baseSz.width * scale).rounded()
+        let newH = (baseSz.height * scale).rounded()
         panel.setFrame(
-            CGRect(x: cur.midX - originalSize.width / 2, y: cur.midY - originalSize.height / 2,
-                   width: originalSize.width, height: originalSize.height),
+            CGRect(x: cur.midX - newW / 2, y: cur.midY - newH / 2, width: newW, height: newH),
             display: true
         )
     }
+
+    private func rebuildDisplayedImage() {
+        var img = baseImage
+        if privacyApplied, let regions = privacyRegions {
+            img = AnnotationRenderer.render(
+                baseImage: img,
+                annotations: [],
+                privacyRegions: regions,
+                privacyStyle: privacyStyle
+            )
+        }
+        if rotationDegrees != 0 {
+            img = ImageUtils.rotateClockwise(img, degrees: rotationDegrees)
+        }
+        if flippedHorizontally {
+            let ci = CIImage(cgImage: img).oriented(.upMirrored)
+            if let flipped = CIContext().createCGImage(ci, from: ci.extent) {
+                img = flipped
+            }
+        }
+        displayedImage = img
+        contentView.updateImage(img)
+    }
 }
 
-private final class PinImageView: NSImageView {
-    weak var owner: PinWindowController?
+// MARK: - PinCanvasView
 
+private final class PinCanvasView: NSView {
+    weak var owner: PinWindowController?
+    private var cgImage: CGImage?
+    private var isHovered = false
+    private var trackingAreaRef: NSTrackingArea?
+
+    private let hoverBar = NSVisualEffectView()
+    private let toastLabel = NSTextField(labelWithString: "")
+    private var toastHideWorkItem: DispatchWorkItem?
+
+    override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 7
+        layer?.masksToBounds = true
+        layer?.borderWidth = 1.0
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.28).cgColor
+
+        setupHoverBar()
+        setupToast()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    func updateImage(_ img: CGImage) {
+        cgImage = img
+        needsDisplay = true
+    }
+
+    func setHovered(_ hovered: Bool) {
+        isHovered = hovered
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.14
+            hoverBar.animator().alphaValue = hovered ? 1.0 : 0.0
+        }
+        layer?.borderWidth = hovered ? 1.6 : 1.0
+        layer?.borderColor = hovered
+            ? NSColor(srgbRed: 0.03, green: 0.76, blue: 0.38, alpha: 0.88).cgColor
+            : NSColor.white.withAlphaComponent(0.28).cgColor
+    }
+
+    func showToast(_ message: String) {
+        toastHideWorkItem?.cancel()
+        toastLabel.stringValue = "  \(message)  "
+        toastLabel.sizeToFit()
+        layoutOverlays()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.12
+            toastLabel.animator().alphaValue = 1.0
+        }
+        let item = DispatchWorkItem { [weak self] in
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.25
+                self?.toastLabel.animator().alphaValue = 0.0
+            }
+        }
+        toastHideWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: item)
+    }
+
+    private func setupHoverBar() {
+        hoverBar.material = .hudWindow
+        hoverBar.state = .active
+        hoverBar.wantsLayer = true
+        hoverBar.layer?.cornerRadius = 7
+        hoverBar.layer?.masksToBounds = true
+        hoverBar.alphaValue = 0
+
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.spacing = 2
+        stack.edgeInsets = NSEdgeInsets(top: 3, left: 5, bottom: 3, right: 5)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let items: [(String, String, Selector)] = [
+            ("eye.slash.fill", "Auto Privacy (M)", #selector(actPrivacy)),
+            ("text.viewfinder", "Offline OCR (O)", #selector(actOCR)),
+            ("doc.on.doc", "Copy Image (⌘C)", #selector(actCopy)),
+            ("xmark", "Close (Esc)", #selector(actClose)),
+        ]
+        for (sym, tip, sel) in items {
+            let btn = NSButton()
+            btn.bezelStyle = .regularSquare
+            btn.isBordered = false
+            btn.image = NSImage(systemSymbolName: sym, accessibilityDescription: tip)
+            btn.contentTintColor = .white
+            btn.toolTip = tip
+            btn.target = self
+            btn.action = sel
+            btn.widthAnchor.constraint(equalToConstant: 22).isActive = true
+            btn.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            stack.addArrangedSubview(btn)
+        }
+
+        hoverBar.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: hoverBar.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: hoverBar.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: hoverBar.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: hoverBar.bottomAnchor),
+        ])
+        addSubview(hoverBar)
+    }
+
+    private func setupToast() {
+        toastLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        toastLabel.textColor = .white
+        toastLabel.alignment = .center
+        toastLabel.wantsLayer = true
+        toastLabel.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.76).cgColor
+        toastLabel.layer?.cornerRadius = 11
+        toastLabel.layer?.masksToBounds = true
+        toastLabel.alphaValue = 0
+        addSubview(toastLabel)
+    }
+
+    override func layout() {
+        super.layout()
+        layoutOverlays()
+    }
+
+    private func layoutOverlays() {
+        let barW: CGFloat = 104, barH: CGFloat = 28
+        hoverBar.frame = CGRect(x: max(6, bounds.width - barW - 8), y: 8, width: barW, height: barH)
+        hoverBar.isHidden = bounds.width < 120 || bounds.height < 48
+
+        let tw = min(bounds.width - 16, max(64, toastLabel.frame.width + 12))
+        let th: CGFloat = 24
+        toastLabel.frame = CGRect(
+            x: (bounds.width - tw) / 2,
+            y: max(8, bounds.height - th - 12),
+            width: tw,
+            height: th
+        )
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingAreaRef { removeTrackingArea(existing) }
+        let ta = NSTrackingArea(
+            rect: bounds,
+            options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(ta)
+        trackingAreaRef = ta
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if owner?.isClickThrough == false { setHovered(true) }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        setHovered(false)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext, let img = cgImage else { return }
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: bounds.height)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(img, in: bounds)
+        ctx.restoreGState()
+
+        // Inline OCR line highlights
+        if let ocr = owner?.ocrResult, img.width > 0, img.height > 0 {
+            let sx = bounds.width / CGFloat(img.width)
+            let sy = bounds.height / CGFloat(img.height)
+            for line in ocr.lines {
+                let r = CGRect(
+                    x: line.rect.minX * sx,
+                    y: line.rect.minY * sy,
+                    width: line.rect.width * sx,
+                    height: line.rect.height * sy
+                )
+                ctx.saveGState()
+                ctx.setFillColor(NSColor.systemBlue.withAlphaComponent(0.22).cgColor)
+                ctx.fill(r)
+                ctx.setStrokeColor(NSColor.systemBlue.withAlphaComponent(0.85).cgColor)
+                ctx.setLineWidth(1.0)
+                ctx.stroke(r)
+                ctx.restoreGState()
+            }
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        // Click an OCR line on the pinned image to copy that line directly
+        if let ocr = owner?.ocrResult, let img = cgImage, img.width > 0, img.height > 0 {
+            let px = CGPoint(
+                x: pt.x * CGFloat(img.width) / bounds.width,
+                y: pt.y * CGFloat(img.height) / bounds.height
+            )
+            if let hit = ocr.lines.first(where: { $0.rect.insetBy(dx: -4, dy: -4).contains(px) }) {
+                owner?.copyOCRLine(hit)
+                return
+            }
+        }
         if event.clickCount == 2 {
             owner?.close()
             return
@@ -171,38 +524,89 @@ private final class PinImageView: NSImageView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { // Escape
-            owner?.close()
-        } else if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "c" {
-            owner?.copyImage()
-        } else {
-            super.keyDown(with: event)
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.keyCode == 53 { // Esc
+            owner?.close(); return
         }
+        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
+            if let ocr = owner?.ocrResult, !ocr.fullText.isEmpty {
+                ImageUtils.copyTextToPasteboard(ocr.fullText)
+                showToast("Copied all OCR text")
+            } else {
+                owner?.copyImage()
+            }
+            return
+        }
+        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "s" {
+            owner?.saveImage(); return
+        }
+        if flags.isEmpty {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "m": owner?.toggleAutoPrivacy(); return
+            case "o": owner?.toggleOCR(); return
+            case "q": owner?.runQBarScan(); return
+            case "r": owner?.rotateClockwise90(); return
+            case "h": owner?.toggleFlipHorizontal(); return
+            case "t": owner?.toggleAlwaysOnTop(); return
+            case "0": owner?.resetView(); return
+            default: break
+            }
+        }
+        super.keyDown(with: event)
     }
 
     override func scrollWheel(with event: NSEvent) {
         owner?.handleScroll(deltaY: event.scrollingDeltaY, optionPressed: event.modifierFlags.contains(.option))
     }
 
+    override func magnify(with event: NSEvent) {
+        owner?.handleMagnify(magnification: event.magnification)
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         let m = NSMenu()
-        m.addItem(withTitle: "Copy Image", action: #selector(menuCopy), keyEquivalent: "c").target = self
-        m.addItem(withTitle: "Save PNG...", action: #selector(menuSave), keyEquivalent: "s").target = self
+        m.addItem(withTitle: "Copy Image (⌘C)", action: #selector(actCopy), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Save PNG... (⌘S)", action: #selector(actSave), keyEquivalent: "").target = self
         m.addItem(.separator())
-        m.addItem(withTitle: "Toggle Auto Privacy Mosaic", action: #selector(menuPrivacy), keyEquivalent: "").target = self
-        m.addItem(withTitle: "Copy Offline OCR Text", action: #selector(menuOCR), keyEquivalent: "").target = self
-        m.addItem(withTitle: "Copy QR / Barcode Payload", action: #selector(menuQR), keyEquivalent: "").target = self
+
+        let privacyItem = NSMenuItem(title: "Auto Privacy Redaction", action: nil, keyEquivalent: "")
+        let privacyMenu = NSMenu()
+        privacyMenu.addItem(withTitle: "Toggle On/Off (M)", action: #selector(actPrivacy), keyEquivalent: "").target = self
+        privacyMenu.addItem(.separator())
+        privacyMenu.addItem(withTitle: "Mosaic Style", action: #selector(actPrivacyMosaic), keyEquivalent: "").target = self
+        privacyMenu.addItem(withTitle: "Blur Style", action: #selector(actPrivacyBlur), keyEquivalent: "").target = self
+        privacyMenu.addItem(withTitle: "Solid Mask Style", action: #selector(actPrivacySolid), keyEquivalent: "").target = self
+        privacyItem.submenu = privacyMenu
+        m.addItem(privacyItem)
+
+        m.addItem(withTitle: "Toggle Offline OCR Overlay (O)", action: #selector(actOCR), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Scan & Copy QR / Barcode (Q)", action: #selector(actQR), keyEquivalent: "").target = self
         m.addItem(.separator())
-        m.addItem(withTitle: "Reset Zoom & Opacity", action: #selector(menuReset), keyEquivalent: "").target = self
-        m.addItem(withTitle: "Close Pin", action: #selector(menuClose), keyEquivalent: "").target = self
+
+        m.addItem(withTitle: "Rotate 90° Clockwise (R)", action: #selector(actRotate), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Flip Horizontally (H)", action: #selector(actFlip), keyEquivalent: "").target = self
+        let topItem = m.addItem(withTitle: "Always on Top (T)", action: #selector(actTop), keyEquivalent: "")
+        topItem.target = self
+        topItem.state = (owner?.isAlwaysOnTop == true) ? .on : .off
+        m.addItem(withTitle: "Click-Through Ghost Mode", action: #selector(actGhost), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Reset Zoom & Opacity (0)", action: #selector(actReset), keyEquivalent: "").target = self
+        m.addItem(.separator())
+        m.addItem(withTitle: "Close Pin (Esc)", action: #selector(actClose), keyEquivalent: "").target = self
         return m
     }
 
-    @objc private func menuCopy() { owner?.copyImage() }
-    @objc private func menuSave() { owner?.saveImage() }
-    @objc private func menuPrivacy() { owner?.toggleAutoPrivacy() }
-    @objc private func menuOCR() { owner?.runOCRAndCopy() }
-    @objc private func menuQR() { owner?.runQBarAndCopy() }
-    @objc private func menuReset() { owner?.resetZoom() }
-    @objc private func menuClose() { owner?.close() }
+    @objc private func actCopy() { owner?.copyImage() }
+    @objc private func actSave() { owner?.saveImage() }
+    @objc private func actPrivacy() { owner?.toggleAutoPrivacy() }
+    @objc private func actPrivacyMosaic() { owner?.toggleAutoPrivacy(style: .mosaic) }
+    @objc private func actPrivacyBlur() { owner?.toggleAutoPrivacy(style: .blur) }
+    @objc private func actPrivacySolid() { owner?.toggleAutoPrivacy(style: .solid) }
+    @objc private func actOCR() { owner?.toggleOCR() }
+    @objc private func actQR() { owner?.runQBarScan() }
+    @objc private func actRotate() { owner?.rotateClockwise90() }
+    @objc private func actFlip() { owner?.toggleFlipHorizontal() }
+    @objc private func actTop() { owner?.toggleAlwaysOnTop() }
+    @objc private func actGhost() { owner?.setClickThrough(true) }
+    @objc private func actReset() { owner?.resetView() }
+    @objc private func actClose() { owner?.close() }
 }

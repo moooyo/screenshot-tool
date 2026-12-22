@@ -17,6 +17,9 @@ struct WeSnapMain {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
+    private var statusMenu: NSMenu?
+    private var restoreClickThroughItem: NSMenuItem?
+    private var closeAllPinsItem: NSMenuItem?
     private let hotKeyManager = GlobalHotKeyManager()
     private var activeOverlay: CaptureOverlayController?
     private var activeLongScreenshot: LongScreenshotController?
@@ -49,11 +52,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Capture Screenshot (⌘⇧A)", action: #selector(menuCapture), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Scrolling Long Screenshot (⌘⇧L)", action: #selector(menuLongCapture), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Pin Clipboard Image", action: #selector(menuPinClipboard), keyEquivalent: "").target = self
+
+        let restoreGhost = NSMenuItem(title: "Restore Click-Through Pins", action: #selector(menuRestoreClickThrough), keyEquivalent: "")
+        restoreGhost.target = self
+        restoreGhost.isHidden = true
+        menu.addItem(restoreGhost)
+        restoreClickThroughItem = restoreGhost
+
+        let closePins = NSMenuItem(title: "Close All Pins", action: #selector(menuCloseAllPins), keyEquivalent: "")
+        closePins.target = self
+        closePins.isHidden = true
+        menu.addItem(closePins)
+        closeAllPinsItem = closePins
+
         menu.addItem(.separator())
         menu.addItem(withTitle: "Preferences...", action: #selector(menuPreferences), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit WeSnap", action: #selector(menuQuit), keyEquivalent: "q").target = self
         item.menu = menu
+        statusMenu = menu
         statusItem = item
     }
 
@@ -120,9 +137,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pin = PinWindowController(image: image, initialFrame: frame)
         pin.onClose = { [weak self] closed in
             self?.pinControllers.removeAll { $0 === closed }
+            self?.updatePinMenuItems()
+        }
+        pin.onClickThroughChanged = { [weak self] in
+            self?.updatePinMenuItems()
         }
         pinControllers.append(pin)
+        updatePinMenuItems()
         pin.show()
+    }
+
+    private func updatePinMenuItems() {
+        let total = pinControllers.count
+        let ghostCount = pinControllers.filter(\.isClickThrough).count
+        closeAllPinsItem?.isHidden = (total == 0)
+        closeAllPinsItem?.title = "Close All Pins (\(total))"
+        restoreClickThroughItem?.isHidden = (ghostCount == 0)
+        restoreClickThroughItem?.title = "Restore Click-Through Pins (\(ghostCount))"
+    }
+
+    @objc private func menuRestoreClickThrough() {
+        for pin in pinControllers where pin.isClickThrough {
+            pin.setClickThrough(false)
+        }
+    }
+
+    @objc private func menuCloseAllPins() {
+        let snapshot = pinControllers
+        for pin in snapshot {
+            pin.close()
+        }
     }
 
     private func openPreferences() {
