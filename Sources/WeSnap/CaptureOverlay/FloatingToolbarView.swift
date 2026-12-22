@@ -182,9 +182,9 @@ struct FloatingToolbarView: View {
                             onNeedsRedraw()
                         }
 
-                        privacyCategoryPill(.avatar, label: "Avatar")
-                        privacyCategoryPill(.nickname, label: "Nickname")
-                        privacyCategoryPill(.chatText, label: "Text")
+                        ForEach(PrivacyCategory.allCases, id: \.rawValue) { cat in
+                            privacyCategoryPill(cat, label: cat.label)
+                        }
                     }
                 }
                 .padding(.horizontal, 10)
