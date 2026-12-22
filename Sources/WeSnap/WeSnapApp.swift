@@ -176,7 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let win = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 500, height: 660),
+            contentRect: CGRect(x: 0, y: 0, width: 500, height: 740),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false

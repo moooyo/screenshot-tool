@@ -373,13 +373,15 @@ private final class PinCanvasView: NSView {
             }
         }
         toastHideWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: item)
     }
 
     private func setupHoverBar() {
         hoverBar.material = .hudWindow
+        hoverBar.appearance = NSAppearance(named: .darkAqua)
         hoverBar.state = .active
         hoverBar.wantsLayer = true
+        hoverBar.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
         hoverBar.layer?.cornerRadius = 7
         hoverBar.layer?.masksToBounds = true
         hoverBar.alphaValue = 0

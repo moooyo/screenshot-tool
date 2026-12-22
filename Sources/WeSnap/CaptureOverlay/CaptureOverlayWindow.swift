@@ -97,16 +97,33 @@ final class CaptureOverlayController: NSObject {
             return
         }
         host.isHidden = false
+        host.layoutSubtreeIfNeeded()
         let fitting = host.fittingSize
-        let margin: CGFloat = 10
+        let margin: CGFloat = 12
+
+        // Reserve space for the macOS Dock and menu bar using NSScreen.visibleFrame.
+        let screen = NSScreen.screens.first(where: { $0.frame == state.display.screenFrame }) ?? NSScreen.main
+        let sf = state.display.screenFrame
+        let vf = screen?.visibleFrame ?? sf
+        let safeTop = max(margin, sf.maxY - vf.maxY + 8)
+        let safeBottom = max(margin, vf.minY - sf.minY + 12)
+        let maxAllowedY = canvasView.bounds.height - safeBottom
+
         var tx = sel.maxX - fitting.width
         if tx < margin { tx = max(margin, sel.minX) }
         if tx + fitting.width > canvasView.bounds.width - margin {
             tx = max(margin, canvasView.bounds.width - fitting.width - margin)
         }
+
         var ty = sel.maxY + 8
-        if ty + fitting.height > canvasView.bounds.height - margin {
-            ty = max(margin, sel.minY - fitting.height - 8)
+        if ty + fitting.height > maxAllowedY {
+            // Try placing above selection first; if that also doesn't fit, tuck inside bottom of selection.
+            let aboveY = sel.minY - fitting.height - 8
+            if aboveY >= safeTop {
+                ty = aboveY
+            } else {
+                ty = max(safeTop, min(maxAllowedY - fitting.height, sel.maxY - fitting.height - 8))
+            }
         }
         host.frame = CGRect(x: tx, y: ty, width: fitting.width, height: fitting.height)
     }

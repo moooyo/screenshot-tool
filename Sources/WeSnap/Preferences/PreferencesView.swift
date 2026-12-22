@@ -98,6 +98,6 @@ struct PreferencesView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 500, height: 660)
+        .frame(width: 500, height: 740)
     }
 }
