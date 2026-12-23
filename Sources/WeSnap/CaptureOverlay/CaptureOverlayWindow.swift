@@ -96,6 +96,7 @@ final class CaptureOverlayController: NSObject {
             onStartLongScreenshot: { [weak self] in self?.switchToLongScreenshot() },
             onCancel: { [weak self] in self?.close() },
             onNeedsRedraw: { [weak self] in
+                self?.canvasView.syncActiveTextEditorStyle()
                 self?.canvasView.syncChromeLayers(animated: false)
                 self?.canvasView.needsDisplay = true
             }
@@ -234,10 +235,17 @@ final class CaptureOverlayController: NSObject {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
 
-            // Allow inline NSTextField / IME to handle all typing except Esc.
-            if self.panel.firstResponder is NSTextView || self.canvasView.isEditingText {
-                if event.keyCode == 53 { // Esc
-                    self.canvasView.commitPendingTextIfNeeded()
+            // Allow inline NSTextView / IME to handle all typing; Esc cancels only when IME has no marked text.
+            if let tv = self.panel.firstResponder as? NSTextView {
+                if event.keyCode == 53 && !tv.hasMarkedText() {
+                    self.canvasView.cancelPendingTextIfNeeded()
+                    return nil
+                }
+                return event
+            }
+            if self.canvasView.isEditingText {
+                if event.keyCode == 53 {
+                    self.canvasView.cancelPendingTextIfNeeded()
                     return nil
                 }
                 return event

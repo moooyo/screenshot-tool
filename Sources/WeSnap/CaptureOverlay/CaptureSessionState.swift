@@ -442,6 +442,54 @@ final class CaptureSessionState {
         refreshPreview()
     }
 
+    func hideAnnotationForEditing(id: UUID) -> [AnnotationItem] {
+        let snapshot = undoStack.items
+        undoStack.replaceInPlace { items in
+            items.removeAll { $0.id == id }
+        }
+        selectedAnnotationID = nil
+        refreshPreview()
+        return snapshot
+    }
+
+    func restoreSnapshotInPlace(_ snapshot: [AnnotationItem]) {
+        undoStack.replaceInPlace { items in
+            items = snapshot
+        }
+        refreshPreview()
+    }
+
+    func commitEditedTextAnnotation(
+        originalID: UUID,
+        fromSnapshot base: [AnnotationItem],
+        newText: String,
+        color: RGBAColor,
+        lineWidth: CGFloat,
+        originPx: CGPoint
+    ) {
+        undoStack.replaceInPlace { items in
+            items = base
+            if let idx = items.firstIndex(where: { $0.id == originalID }) {
+                if newText.isEmpty {
+                    items.remove(at: idx)
+                } else {
+                    items[idx].text = newText
+                    items[idx].color = color
+                    items[idx].lineWidth = lineWidth
+                    items[idx].startPoint = originPx
+                    items[idx].endPoint = originPx
+                }
+            }
+        }
+        if undoStack.items != base {
+            undoStack.commit(fromSnapshot: base)
+            undoTimeline.append(.annotation)
+            redoTimeline.removeAll()
+        }
+        selectedAnnotationID = nil
+        refreshPreview()
+    }
+
     func undo() {
         guard let kind = undoTimeline.popLast() else { return }
         switch kind {

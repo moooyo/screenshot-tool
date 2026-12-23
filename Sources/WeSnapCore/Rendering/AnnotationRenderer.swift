@@ -225,15 +225,12 @@ public enum AnnotationRenderer {
 
         case .text:
             guard !item.text.isEmpty else { return }
-            let fontSize = item.lineWidth
-            let outlineColor: RGBAColor = (item.color == .inkWhite) ? .inkBlack : .inkWhite
-            drawOutlinedText(
+            drawShadowedText(
                 item.text,
                 at: item.startPoint,
-                fontSize: fontSize,
+                fontSize: item.lineWidth,
                 textColor: item.color,
-                outlineColor: outlineColor,
-                outlineWidth: 4.0 * s,
+                scaleFactor: s,
                 in: ctx
             )
 
@@ -286,10 +283,19 @@ public enum AnnotationRenderer {
             return CGRect(x: item.startPoint.x - r, y: item.startPoint.y - r, width: r * 2, height: r * 2)
 
         case .text:
-            let font = NSFont.systemFont(ofSize: item.lineWidth, weight: .bold)
-            let size = (item.text as NSString).size(withAttributes: [.font: font])
-            return CGRect(x: item.startPoint.x, y: item.startPoint.y, width: max(12 * s, size.width), height: max(16 * s, size.height))
-                .insetBy(dx: -2 * s, dy: -2 * s)
+            let attrs = textAttributes(fontSize: item.lineWidth, color: item.color, scaleFactor: s)
+            let bounds = (item.text as NSString).boundingRect(
+                with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: attrs
+            )
+            return CGRect(
+                x: item.startPoint.x,
+                y: item.startPoint.y,
+                width: max(12 * s, ceil(bounds.width)),
+                height: max(16 * s, ceil(bounds.height))
+            )
+            .insetBy(dx: -2 * s, dy: -2 * s)
 
         case .none:
             return .zero
@@ -414,38 +420,63 @@ public enum AnnotationRenderer {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    private static func drawOutlinedText(
+    /// Shared typography attributes (Semibold + subtle adaptive drop shadow, no thick outline)
+    /// used identically by both the live inline `NSTextView` and exported rendering for 0pt WYSIWYG parity.
+    public static func textAttributes(
+        fontSize: CGFloat,
+        color: RGBAColor,
+        scaleFactor: CGFloat
+    ) -> [NSAttributedString.Key: Any] {
+        let s = max(1, scaleFactor)
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = max(1, (fontSize * 0.14).rounded())
+
+        let shadow = NSShadow()
+        if color == .inkBlack {
+            shadow.shadowColor = NSColor.white.withAlphaComponent(0.32)
+            shadow.shadowOffset = CGSize(width: 0, height: -0.6 * s)
+            shadow.shadowBlurRadius = 2.4 * s
+        } else {
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.40)
+            shadow.shadowOffset = CGSize(width: 0, height: -1.2 * s)
+            shadow.shadowBlurRadius = 2.2 * s
+        }
+
+        return [
+            .font: font,
+            .foregroundColor: color.nsColor,
+            .paragraphStyle: para,
+            .shadow: shadow,
+        ]
+    }
+
+    private static func drawShadowedText(
         _ text: String,
         at point: CGPoint,
         fontSize: CGFloat,
         textColor: RGBAColor,
-        outlineColor: RGBAColor,
-        outlineWidth: CGFloat,
+        scaleFactor: CGFloat,
         in ctx: CGContext
     ) {
-        let font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
+        let attrs = textAttributes(fontSize: fontSize, color: textColor, scaleFactor: scaleFactor)
         let nsStr = text as NSString
-        let strokePercent = (outlineWidth / max(1, fontSize)) * 100.0
+        let bounds = nsStr.boundingRect(
+            with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: attrs
+        )
+        let drawRect = CGRect(
+            x: point.x,
+            y: point.y,
+            width: ceil(bounds.width) + 4,
+            height: ceil(bounds.height) + 4
+        )
 
         NSGraphicsContext.saveGraphicsState()
         let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: true)
         NSGraphicsContext.current = nsCtx
-        ctx.setLineJoin(.round)
-        ctx.setLineCap(.round)
-
-        // Draw outer stroke behind fill (positive strokeWidth draws stroke only, then fill covers inner half).
-        let strokeAttrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .strokeColor: outlineColor.nsColor,
-            .strokeWidth: strokePercent,
-        ]
-        nsStr.draw(at: point, withAttributes: strokeAttrs)
-
-        let fillAttrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: textColor.nsColor,
-        ]
-        nsStr.draw(at: point, withAttributes: fillAttrs)
+        nsStr.draw(with: drawRect, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs)
         NSGraphicsContext.restoreGraphicsState()
     }
 

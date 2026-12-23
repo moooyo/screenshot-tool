@@ -10,7 +10,7 @@ import WeSnapCore
 /// - Live vector/redaction drawing using the exact same `AnnotationRenderer` path as export
 /// - Annotation selection box, drag-to-move, and mouseUp inline IME-safe text input
 /// - Interactive OCR line highlights & QR bounding boxes
-final class CaptureCanvasView: NSView, NSTextFieldDelegate {
+final class CaptureCanvasView: NSView, NSTextViewDelegate {
     let state: CaptureSessionState
     var onStateChanged: (() -> Void)?
     var onDoubleClickCopy: (() -> Void)?
@@ -47,8 +47,10 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var activeDraftAnnotation: AnnotationItem?
     private var ocrMarqueeRect: CGRect?
     private var pendingTextClick: (viewPt: CGPoint, pixelPt: CGPoint)?
-    private var activeTextField: NSTextField?
+    private var pendingExistingTextEdit: AnnotationItem?
+    private var activeTextEditor: InlineTextEditorView?
     private var activeTextOriginPx: CGPoint = .zero
+    private var editingExistingText: (id: UUID, snapshot: [AnnotationItem])?
     private var trackingAreaRef: NSTrackingArea?
 
     override var isFlipped: Bool { true }
@@ -203,23 +205,36 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         trackingAreaRef = ta
     }
 
-    // MARK: - Inline Text Input
+    // MARK: - Inline Text Input (Frosted Adaptive Multi-Line WYSIWYG)
 
-    var isEditingText: Bool { activeTextField != nil }
+    var isEditingText: Bool { activeTextEditor != nil }
 
     func commitPendingTextIfNeeded() {
-        guard let tf = activeTextField else { return }
-        let txt = tf.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        tf.removeFromSuperview()
-        activeTextField = nil
-        if !txt.isEmpty {
+        guard let editor = activeTextEditor else { return }
+        let raw = editor.textView.string
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        editor.removeFromSuperview()
+        activeTextEditor = nil
+
+        if let existing = editingExistingText {
+            editingExistingText = nil
+            state.commitEditedTextAnnotation(
+                originalID: existing.id,
+                fromSnapshot: existing.snapshot,
+                newText: trimmed,
+                color: state.color(for: .text),
+                lineWidth: state.pixelWidth(for: .text),
+                originPx: activeTextOriginPx
+            )
+            onStateChanged?()
+        } else if !trimmed.isEmpty {
             let item = AnnotationItem(
                 tool: .text,
                 color: state.color(for: .text),
                 lineWidth: state.pixelWidth(for: .text),
                 startPoint: activeTextOriginPx,
                 endPoint: activeTextOriginPx,
-                text: txt
+                text: trimmed
             )
             state.addAnnotation(item)
             onStateChanged?()
@@ -228,51 +243,148 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         needsDisplay = true
     }
 
-    private func beginInlineTextInput(atViewPoint pt: CGPoint, selectionPixelPoint px: CGPoint) {
+    func cancelPendingTextIfNeeded() {
+        guard let editor = activeTextEditor else { return }
+        editor.removeFromSuperview()
+        activeTextEditor = nil
+        if let existing = editingExistingText {
+            editingExistingText = nil
+            state.restoreSnapshotInPlace(existing.snapshot)
+            onStateChanged?()
+        }
+        window?.makeFirstResponder(self)
+        needsDisplay = true
+    }
+
+    private var activeTextBackgroundIsDark: Bool = false
+
+    /// Synchronizes live text editor color, font size, frosted tint, and bounding size
+    /// whenever the user picks a different swatch or size dot in the Text property strip.
+    func syncActiveTextEditorStyle() {
+        guard let editor = activeTextEditor else { return }
+        if state.activeTool != .text {
+            commitPendingTextIfNeeded()
+            return
+        }
         let color = state.color(for: .text)
         let fontSizePt = state.pixelWidth(for: .text) / max(1, state.display.scaleFactor)
-        let boxH = max(32, fontSizePt + 14)
-        let boxW = min(max(160, bounds.width - pt.x - 16), 300)
-
-        let tf = NSTextField(frame: CGRect(x: pt.x - 6, y: pt.y - 6, width: boxW, height: boxH))
-        tf.font = NSFont.systemFont(ofSize: fontSizePt, weight: .bold)
-        tf.textColor = color.nsColor
-        tf.drawsBackground = true
-        tf.backgroundColor = (color == .inkWhite)
-            ? NSColor(srgbRed: 0x1C / 255.0, green: 0x1C / 255.0, blue: 0x1E / 255.0, alpha: 0.86)
-            : NSColor.white.withAlphaComponent(0.86)
-        tf.isBordered = false
-        tf.focusRingType = .none
-        tf.wantsLayer = true
-        tf.layer?.cornerRadius = 9
-        tf.layer?.borderWidth = 1.5
-        tf.layer?.borderColor = WSTheme.selectionGreenNS.cgColor
-        tf.layer?.masksToBounds = true
-        tf.delegate = self
-
-        addSubview(tf)
-        activeTextField = tf
-        activeTextOriginPx = px
-        window?.makeFirstResponder(tf)
+        editor.applyStyle(color: color, fontSizePt: fontSizePt, backgroundIsDark: activeTextBackgroundIsDark)
+        layoutActiveTextEditor()
     }
 
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-            if textView.hasMarkedText() {
-                return false
-            }
-            commitPendingTextIfNeeded()
-            return true
+    private func beginInlineTextInput(
+        atViewPoint pt: CGPoint,
+        selectionPixelPoint px: CGPoint,
+        initialText: String = ""
+    ) {
+        let color = state.color(for: .text)
+        let fontSizePt = state.pixelWidth(for: .text) / max(1, state.display.scaleFactor)
+
+        let sel = state.selectionRect ?? bounds
+        let padH = InlineTextEditorView.padH
+        let padV = InlineTextEditorView.padV
+        let minGlyphX = sel.minX + 4
+        let maxGlyphX = max(minGlyphX, sel.maxX - 40)
+        let minGlyphY = sel.minY + 4
+        let maxGlyphY = max(minGlyphY, sel.maxY - fontSizePt - 8)
+        let clampedGlyphPt = CGPoint(
+            x: min(max(pt.x, minGlyphX), maxGlyphX),
+            y: min(max(pt.y, minGlyphY), maxGlyphY)
+        )
+
+        activeTextBackgroundIsDark = isBackdropDark(nearViewPoint: clampedGlyphPt)
+        let editor = InlineTextEditorView(
+            color: color,
+            fontSizePt: fontSizePt,
+            initialText: initialText,
+            backgroundIsDark: activeTextBackgroundIsDark
+        )
+        editor.textView.delegate = self
+        editor.textView.onCommit = { [weak self] in
+            self?.commitPendingTextIfNeeded()
         }
-        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            commitPendingTextIfNeeded()
-            return true
+        editor.textView.onCancel = { [weak self] in
+            self?.cancelPendingTextIfNeeded()
         }
-        return false
+        editor.textView.onNewlineInserted = { [weak self] in
+            self?.layoutActiveTextEditor()
+        }
+
+        editor.frame = CGRect(
+            x: clampedGlyphPt.x - padH,
+            y: clampedGlyphPt.y - padV,
+            width: 48,
+            height: fontSizePt + padV * 2 + 4
+        )
+        addSubview(editor)
+        activeTextEditor = editor
+        activeTextOriginPx = toSelectionPixelPoint(clampedGlyphPt, selection: sel)
+        layoutActiveTextEditor()
+
+        window?.makeFirstResponder(editor.textView)
+        editor.textView.setSelectedRange(NSRange(location: (editor.textView.string as NSString).length, length: 0))
     }
 
-    func controlTextDidEndEditing(_ obj: Notification) {
-        commitPendingTextIfNeeded()
+    /// Samples a tiny patch of the frozen display backdrop behind the text insertion point
+    /// so the frosted editing box automatically uses light frost on bright pages and dark frost on dark IDEs.
+    private func isBackdropDark(nearViewPoint viewPt: CGPoint) -> Bool {
+        let img = state.display.image
+        let s = state.display.scaleFactor
+        let cx = max(0, min(img.width - 1, Int((viewPt.x * s).rounded())))
+        let cy = max(0, min(img.height - 1, Int((viewPt.y * s).rounded())))
+        let patchW = min(16, img.width - cx)
+        let patchH = min(16, img.height - cy)
+        guard patchW > 0, patchH > 0,
+              let cropped = img.cropping(to: CGRect(x: cx, y: cy, width: patchW, height: patchH)) else {
+            return false
+        }
+        var rgba = [UInt8](repeating: 0, count: 4)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &rgba,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return false
+        }
+        ctx.interpolationQuality = .low
+        ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let luma = (0.2126 * Double(rgba[0]) + 0.7152 * Double(rgba[1]) + 0.0722 * Double(rgba[2])) / 255.0
+        return luma < 0.50
+    }
+
+    private func beginEditingExistingText(_ item: AnnotationItem) {
+        guard let sel = state.selectionRect else { return }
+        let s = max(1, state.display.scaleFactor)
+        state.activeTool = .text
+        state.currentToolColor = item.color
+        state.currentSizeTier = AnnotationSizeTier.closest(pixelWidth: item.lineWidth, tool: .text, scaleFactor: s)
+        let snapshot = state.hideAnnotationForEditing(id: item.id)
+        editingExistingText = (id: item.id, snapshot: snapshot)
+
+        let viewPt = CGPoint(
+            x: sel.minX + item.startPoint.x / s,
+            y: sel.minY + item.startPoint.y / s
+        )
+        beginInlineTextInput(atViewPoint: viewPt, selectionPixelPoint: item.startPoint, initialText: item.text)
+        onStateChanged?()
+    }
+
+    private func layoutActiveTextEditor() {
+        guard let editor = activeTextEditor else { return }
+        let sel = state.selectionRect ?? bounds
+        let padH = InlineTextEditorView.padH
+        let glyphX = editor.frame.origin.x + padH
+        let maxTextW = max(64, sel.maxX - glyphX - padH - 4)
+        editor.resizeToFit(maxTextWidth: maxTextW)
+    }
+
+    func textDidChange(_ notification: Notification) {
+        layoutActiveTextEditor()
     }
 
     // MARK: - Chrome Layer Sync & Spring Animation
@@ -472,10 +584,17 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
+        let wasEditingText = isEditingText
         commitPendingTextIfNeeded()
         pendingTextClick = nil
+        pendingExistingTextEdit = nil
         let pt = convert(event.locationInWindow, from: nil)
         mouseLocation = pt
+
+        if wasEditingText && state.activeTool == .text {
+            // Clicking outside while actively typing commits cleanly without spawning a new box immediately.
+            return
+        }
 
         if state.stage == .selecting {
             dragMode = .creatingSelection(origin: pt)
@@ -514,6 +633,14 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         // Editing stage interactions inside selection
         if state.stage == .editing, sel.contains(pt) {
             let px = toSelectionPixelPoint(pt, selection: sel)
+
+            // Double-clicking an existing text annotation re-opens it for in-place editing.
+            if event.clickCount == 2,
+               let hit = state.hitTestAnnotation(atSelectionPixelPoint: px),
+               hit.tool == .text {
+                pendingExistingTextEdit = hit
+                return
+            }
 
             // If pressing inside the currently selected annotation, move it (regardless of active tool).
             if let selID = state.selectedAnnotationID,
@@ -569,7 +696,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 return
             }
             if state.activeTool == .text {
-                // Defer NSTextField creation until mouseUp so focus is not stolen by the click lifecycle (02-capture.md).
+                // Clicking directly on an existing text annotation re-opens it in place; clicking empty canvas creates a new box.
+                if let hit = state.hitTestAnnotation(atSelectionPixelPoint: px), hit.tool == .text {
+                    pendingExistingTextEdit = hit
+                    return
+                }
+                // Defer NSTextView creation until mouseUp so focus is not stolen by the click lifecycle.
                 pendingTextClick = (pt, px)
                 return
             }
@@ -691,6 +823,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     override func mouseUp(with event: NSEvent) {
         let pt = clampToBounds(convert(event.locationInWindow, from: nil))
         mouseLocation = pt
+
+        if let existingText = pendingExistingTextEdit {
+            pendingExistingTextEdit = nil
+            beginEditingExistingText(existingText)
+            return
+        }
 
         if let textClick = pendingTextClick {
             pendingTextClick = nil
@@ -1189,3 +1327,174 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         )
     }
 }
+
+// MARK: - Frosted Adaptive Multi-Line Inline Text Editor
+
+private final class InlineKeyHandlingTextView: NSTextView {
+    var onCommit: (() -> Void)?
+    var onCancel: (() -> Void)?
+    var onNewlineInserted: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        // Never intercept while an IME (e.g. Chinese Pinyin) is composing marked text.
+        if hasMarkedText() {
+            super.keyDown(with: event)
+            return
+        }
+        if event.keyCode == 36 || event.keyCode == 76 { // Return / Numpad Enter
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if flags.contains(.shift) || flags.contains(.option) {
+                insertNewlineIgnoringFieldEditor(nil)
+                onNewlineInserted?()
+            } else {
+                onCommit?()
+            }
+            return
+        }
+        if event.keyCode == 53 { // Esc
+            onCancel?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
+private final class InlineTextEditorView: NSView {
+    static let padH: CGFloat = 8
+    static let padV: CGFloat = 5
+
+    let textView: InlineKeyHandlingTextView
+    private let effectView: NSVisualEffectView
+    private let tintView: NSView
+    private var currentFontSizePt: CGFloat
+    private var currentColor: RGBAColor
+
+    override var isFlipped: Bool { true }
+
+    init(color: RGBAColor, fontSizePt: CGFloat, initialText: String, backgroundIsDark: Bool) {
+        self.currentColor = color
+        self.currentFontSizePt = fontSizePt
+
+        let vfx = NSVisualEffectView()
+        vfx.blendingMode = .withinWindow
+        vfx.state = .active
+        vfx.material = .popover
+        vfx.wantsLayer = true
+        vfx.layer?.cornerRadius = 8
+        vfx.layer?.cornerCurve = .continuous
+        vfx.layer?.masksToBounds = true
+        self.effectView = vfx
+
+        let tint = NSView()
+        tint.wantsLayer = true
+        tint.layer?.cornerRadius = 8
+        tint.layer?.cornerCurve = .continuous
+        tint.layer?.borderWidth = 1.0
+        self.tintView = tint
+
+        let tv = InlineKeyHandlingTextView(frame: .zero)
+        tv.drawsBackground = false
+        tv.isRichText = false
+        tv.importsGraphics = false
+        tv.allowsUndo = true
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.isAutomaticSpellingCorrectionEnabled = false
+        tv.textContainerInset = .zero
+        tv.textContainer?.lineFragmentPadding = 0
+        tv.textContainer?.widthTracksTextView = false
+        tv.string = initialText
+        self.textView = tv
+
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+        layer?.shadowColor = NSColor.black.withAlphaComponent(0.14).cgColor
+        layer?.shadowOpacity = 1.0
+        layer?.shadowRadius = 7
+        layer?.shadowOffset = CGSize(width: 0, height: -2)
+
+        addSubview(vfx)
+        addSubview(tint)
+        addSubview(tv)
+        applyStyle(color: color, fontSizePt: fontSizePt, backgroundIsDark: backgroundIsDark)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    func applyStyle(color: RGBAColor, fontSizePt: CGFloat, backgroundIsDark: Bool) {
+        currentColor = color
+        currentFontSizePt = fontSizePt
+
+        // Match the actual screenshot surface behind the cursor (light frost on bright pages,
+        // dark smoky frost on dark IDEs), overridden only when ink contrast demands it.
+        let useDarkFrost: Bool
+        if color == .inkWhite {
+            useDarkFrost = true
+        } else if color == .inkBlack {
+            useDarkFrost = false
+        } else {
+            useDarkFrost = backgroundIsDark
+        }
+
+        effectView.appearance = NSAppearance(named: useDarkFrost ? .darkAqua : .aqua)
+        effectView.alphaValue = useDarkFrost ? 0.42 : 0.38
+        tintView.layer?.backgroundColor = useDarkFrost
+            ? NSColor(srgbRed: 18 / 255.0, green: 21 / 255.0, blue: 27 / 255.0, alpha: 0.26).cgColor
+            : NSColor.white.withAlphaComponent(0.24).cgColor
+        tintView.layer?.borderColor = useDarkFrost
+            ? NSColor.white.withAlphaComponent(0.36).cgColor
+            : NSColor.black.withAlphaComponent(0.14).cgColor
+
+        let attrs = AnnotationRenderer.textAttributes(fontSize: fontSizePt, color: color, scaleFactor: 1.0)
+        textView.typingAttributes = attrs
+        textView.insertionPointColor = color.nsColor
+
+        if let storage = textView.textStorage, storage.length > 0, !textView.hasMarkedText() {
+            storage.setAttributes(attrs, range: NSRange(location: 0, length: storage.length))
+        }
+    }
+
+    func resizeToFit(maxTextWidth: CGFloat) {
+        let attrs = AnnotationRenderer.textAttributes(
+            fontSize: currentFontSizePt,
+            color: currentColor,
+            scaleFactor: 1.0
+        )
+        let font = (attrs[.font] as? NSFont) ?? NSFont.systemFont(ofSize: currentFontSizePt, weight: .semibold)
+        let minLineH = ceil(font.ascender - font.descender + font.leading)
+
+        let raw = textView.string
+        let measuredUnwrappedW: CGFloat
+        if raw.isEmpty {
+            measuredUnwrappedW = 24
+        } else {
+            let b = (raw as NSString).boundingRect(
+                with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: attrs
+            )
+            measuredUnwrappedW = ceil(b.width) + 3
+        }
+
+        let targetTextW = min(max(24, measuredUnwrappedW), max(64, maxTextWidth))
+        if let tc = textView.textContainer, let lm = textView.layoutManager {
+            tc.containerSize = CGSize(width: targetTextW, height: .greatestFiniteMagnitude)
+            lm.ensureLayout(for: tc)
+            let used = lm.usedRect(for: tc)
+            let targetTextH = max(minLineH, ceil(used.height))
+
+            let padH = Self.padH
+            let padV = Self.padV
+            let boxSize = CGSize(width: targetTextW + padH * 2, height: targetTextH + padV * 2)
+
+            frame.size = boxSize
+            effectView.frame = CGRect(origin: .zero, size: boxSize)
+            tintView.frame = CGRect(origin: .zero, size: boxSize)
+            textView.frame = CGRect(x: padH, y: padV, width: targetTextW, height: targetTextH)
+        }
+    }
+}
+
