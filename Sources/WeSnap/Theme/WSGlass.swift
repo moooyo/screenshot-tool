@@ -23,19 +23,6 @@ extension View {
             self
         }
     }
-
-    /// Prominent green glass capsule matching exact frame dimensions (42pt height, full capsule) without AppKit bezel inflation.
-    @ViewBuilder
-    func wsProminentGreenGlass<S: Shape>(in shape: S) -> some View {
-        if #available(macOS 26, *) {
-            self.glassEffect(.regular.tint(WSTheme.accentFill).interactive(), in: shape)
-        } else {
-            self
-                .background(WSTheme.accentFill, in: shape)
-                .overlay { shape.stroke(Color.white.opacity(0.28), lineWidth: 0.5) }
-                .shadow(color: .black.opacity(0.26), radius: 8, y: 4)
-        }
-    }
 }
 
 private struct WSGlassModifier<S: Shape>: ViewModifier {

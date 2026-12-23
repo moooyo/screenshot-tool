@@ -43,6 +43,7 @@ struct WSIconButton: View {
             .contentShape(Circle())
         }
         .buttonStyle(WSScalePressButtonStyle())
+        .focusEffectDisabled()
         .disabled(isDisabled || isLoading)
         .focused($isFocused)
         .onChange(of: isFocused) { _, focused in
@@ -101,18 +102,31 @@ struct WSDoneButton: View {
 
     @ViewBuilder
     private var prominentButton: some View {
-        Button {
-            tooltipState.hideImmediately()
-            action()
-        } label: {
-            Image(systemName: "checkmark")
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: WSTheme.doneButtonWidth, height: WSTheme.groupHeight)
-                .contentShape(Capsule())
+        if #available(macOS 26, *) {
+            Button {
+                tooltipState.hideImmediately()
+                action()
+            } label: {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 16, weight: .bold))
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.extraLarge)
+            .tint(WSTheme.accentFill)
+            .focusEffectDisabled()
+        } else {
+            Button {
+                tooltipState.hideImmediately()
+                action()
+            } label: {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 16, weight: .bold))
+            }
+            .buttonStyle(WSProminentCapsuleButtonStyle(width: WSTheme.doneButtonWidth, height: WSTheme.groupHeight))
+            .focusEffectDisabled()
         }
-        .buttonStyle(WSScalePressButtonStyle())
-        .wsProminentGreenGlass(in: Capsule())
     }
 }
 

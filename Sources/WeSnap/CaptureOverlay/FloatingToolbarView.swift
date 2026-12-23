@@ -374,20 +374,33 @@ struct CaptureHUDView: View {
                     )
                 }
 
-                Button(action: onStartLongScreenshot) {
-                    HStack(spacing: 7) {
-                        Image(systemName: "arrow.up.and.down.text.horizontal")
-                            .font(.system(size: 15, weight: .semibold))
-                        Text(L10n.tr("capture.long.start"))
-                            .font(.system(size: 13.5, weight: .semibold))
+                if #available(macOS 26, *) {
+                    Button(action: onStartLongScreenshot) {
+                        HStack(spacing: 7) {
+                            Image(systemName: "arrow.up.and.down.text.horizontal")
+                                .font(.system(size: 15, weight: .semibold))
+                            Text(L10n.tr("capture.long.start"))
+                                .font(.system(size: 13.5, weight: .semibold))
+                        }
+                        .frame(height: 22)
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .frame(height: WSTheme.groupHeight)
-                    .contentShape(Capsule())
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.extraLarge)
+                    .tint(WSTheme.accentFill)
+                    .focusEffectDisabled()
+                } else {
+                    Button(action: onStartLongScreenshot) {
+                        HStack(spacing: 7) {
+                            Image(systemName: "arrow.up.and.down.text.horizontal")
+                                .font(.system(size: 15, weight: .semibold))
+                            Text(L10n.tr("capture.long.start"))
+                                .font(.system(size: 13.5, weight: .semibold))
+                        }
+                    }
+                    .buttonStyle(WSProminentCapsuleButtonStyle(height: WSTheme.groupHeight, horizontalPadding: 16))
+                    .focusEffectDisabled()
                 }
-                .buttonStyle(WSScalePressButtonStyle())
-                .wsProminentGreenGlass(in: Capsule())
             }
         }
     }
@@ -748,18 +761,27 @@ struct CaptureHUDView: View {
                     .wsGlass(in: Capsule(), interactive: true, isDarkOverlay: true)
 
                     // Copy Text primary button
-                    Button(action: onCopyRecognizedText) {
-                        Text(L10n.tr("toolbar.ocr.copy_text"))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 16)
-                            .frame(height: WSTheme.groupHeight)
-                            .contentShape(Capsule())
+                    if #available(macOS 26, *) {
+                        Button(action: onCopyRecognizedText) {
+                            Text(L10n.tr("toolbar.ocr.copy_text"))
+                                .font(.system(size: 13, weight: .semibold))
+                                .frame(height: 22)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.extraLarge)
+                        .tint(WSTheme.accentFill)
+                        .focusEffectDisabled()
+                        .disabled(selectedLines == 0)
+                    } else {
+                        Button(action: onCopyRecognizedText) {
+                            Text(L10n.tr("toolbar.ocr.copy_text"))
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .buttonStyle(WSProminentCapsuleButtonStyle(height: WSTheme.groupHeight, horizontalPadding: 16))
+                        .focusEffectDisabled()
+                        .disabled(selectedLines == 0)
                     }
-                    .buttonStyle(WSScalePressButtonStyle())
-                    .wsProminentGreenGlass(in: Capsule())
-                    .disabled(selectedLines == 0)
-                    .opacity(selectedLines == 0 ? 0.45 : 1.0)
                 }
             }
         }

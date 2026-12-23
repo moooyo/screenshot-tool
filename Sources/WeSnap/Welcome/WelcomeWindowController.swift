@@ -169,20 +169,41 @@ private struct WelcomeView: View {
             )
 
             // Primary full-width 40pt button
-            Button {
-                if model.showRelaunchStep {
-                    onRelaunch()
+            Group {
+                if #available(macOS 26, *) {
+                    Button {
+                        if model.showRelaunchStep {
+                            onRelaunch()
+                        } else {
+                            model.openScreenRecordingSettings()
+                        }
+                    } label: {
+                        Text(L10n.tr(model.showRelaunchStep ? "welcome.relaunch.action" : "prefs.permissions.open_settings"))
+                            .font(.system(size: 14, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 22)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.extraLarge)
+                    .tint(WSTheme.accentFill)
                 } else {
-                    model.openScreenRecordingSettings()
+                    Button {
+                        if model.showRelaunchStep {
+                            onRelaunch()
+                        } else {
+                            model.openScreenRecordingSettings()
+                        }
+                    } label: {
+                        Text(L10n.tr(model.showRelaunchStep ? "welcome.relaunch.action" : "prefs.permissions.open_settings"))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 40)
+                    }
+                    .buttonStyle(WSProminentCapsuleButtonStyle(height: 40, horizontalPadding: 0))
                 }
-            } label: {
-                Text(L10n.tr(model.showRelaunchStep ? "welcome.relaunch.action" : "prefs.permissions.open_settings"))
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 40)
             }
-            .buttonStyle(WSProminentCapsuleButtonStyle(height: 40, horizontalPadding: 0))
             .padding(.top, 24)
 
             // Step 2 secondary text button for users who returned without enabling yet
