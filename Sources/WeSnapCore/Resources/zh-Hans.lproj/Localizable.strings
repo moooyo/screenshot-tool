@@ -18,13 +18,8 @@
 "window.preferences" = "WeSnap 偏好设置";
 "window.history" = "WeSnap 截图历史";
 
-/* Alerts & Permissions */
+/* Alerts */
 "alert.capture_failed.title" = "截图失败";
-"alert.permission.title" = "需要屏幕录制权限";
-"alert.permission.message" = "WeSnap 需要“屏幕录制”权限才能截取屏幕内容。\n\n请前往“系统设置 → 隐私与安全性 → 录屏与系统录音”中启用 WeSnap，然后重新启动 WeSnap。\n\n如果列表中已有旧版 WeSnap 记录，请先选中并点击“-”移除后再重新添加。";
-"alert.permission.open_settings" = "打开系统设置";
-"alert.permission.relaunch" = "重新启动 WeSnap";
-"alert.cancel" = "取消";
 
 /* Errors */
 "error.capture.no_display" = "未找到可用于截图的活动显示器。";
@@ -62,9 +57,10 @@
 "prefs.section.permissions" = "系统权限";
 "prefs.permissions.granted" = "已授予屏幕录制权限";
 "prefs.permissions.required" = "需要屏幕录制权限";
+"prefs.permissions.request" = "请求权限";
 "prefs.permissions.open_settings" = "打开系统设置";
 "prefs.permissions.relaunch" = "重新启动";
-"prefs.permissions.hint" = "请在“系统设置 → 隐私与安全性 → 录屏与系统录音”中启用 WeSnap，然后重新启动应用使权限生效。";
+"prefs.permissions.hint" = "在“系统设置 → 隐私与安全性 → 录屏与系统录音”中启用 WeSnap 并重新启动即可。如存在旧版记录，请先点“-”移除后重新添加。";
 "prefs.section.models" = "离线 CoreML 模型";
 "prefs.models.not_found" = "未找到模型目录 — 请运行 scripts/prepare_models.sh";
 "prefs.models.refresh" = "刷新状态";

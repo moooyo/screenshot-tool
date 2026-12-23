@@ -29,12 +29,18 @@ public final class WeSnapSettings: @unchecked Sendable {
         static let saveFormat = "weSnap.saveFormat"
         static let privacyThreshold = "privacyConfidenceThreshold"
         static let appLanguage = "weSnap.appLanguage"
+        static let hasRequestedScreenRecordingPermission = "weSnap.hasRequestedScreenRecordingPermission"
     }
 
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+    }
+
+    public var hasRequestedScreenRecordingPermission: Bool {
+        get { defaults.bool(forKey: Keys.hasRequestedScreenRecordingPermission) }
+        set { defaults.set(newValue, forKey: Keys.hasRequestedScreenRecordingPermission) }
     }
 
     public var appLanguage: AppLanguage {

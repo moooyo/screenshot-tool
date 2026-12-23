@@ -34,11 +34,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var activeLongScreenshot: LongScreenshotController?
     private var pinControllers: [PinWindowController] = []
     private var preferencesWindow: NSWindow?
+    private let preferencesModel = PreferencesModel()
     private var historyWindow: NSWindow?
     private let historyViewModel = HistoryViewModel()
-    private var isShowingPermissionAlert = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if ScreenCaptureService.hasScreenRecordingPermission() {
+            WeSnapSettings.shared.hasRequestedScreenRecordingPermission = false
+        }
         setupStatusBar()
         registerHotKeys()
         hotKeyObserver = NotificationCenter.default.addObserver(
@@ -173,9 +176,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard activeOverlay == nil, activeLongScreenshot == nil else { return }
 
         if !ScreenCaptureService.hasScreenRecordingPermission() {
-            ScreenCaptureService.requestScreenRecordingPermission()
-            presentScreenRecordingPermissionAlert()
+            let settings = WeSnapSettings.shared
+            if !settings.hasRequestedScreenRecordingPermission {
+                // First-time request: let macOS show its own single native TCC dialog without stacking any custom alert.
+                settings.hasRequestedScreenRecordingPermission = true
+                preferencesModel.refresh()
+                ScreenCaptureService.requestScreenRecordingPermission()
+            } else {
+                // Already requested before (macOS won't re-show the native prompt): open Preferences inline permissions UI.
+                openPreferences(selecting: .models)
+            }
             return
+        }
+
+        if WeSnapSettings.shared.hasRequestedScreenRecordingPermission {
+            WeSnapSettings.shared.hasRequestedScreenRecordingPermission = false
         }
 
         Task { @MainActor [weak self] in
@@ -201,7 +216,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ctrl.show()
             } catch {
                 if ScreenCaptureService.isPermissionDeniedError(error) {
-                    self.presentScreenRecordingPermissionAlert()
+                    // When TCC permission is already granted, userDeclined means the user dismissed macOS's
+                    // ScreenCaptureKit consent sheet; stay quiet instead of stacking another alert.
+                    if !ScreenCaptureService.hasScreenRecordingPermission() {
+                        self.openPreferences(selecting: .models)
+                    }
                 } else {
                     NSApp.activate(ignoringOtherApps: true)
                     let alert = NSAlert()
@@ -211,30 +230,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     alert.runModal()
                 }
             }
-        }
-    }
-
-    private func presentScreenRecordingPermissionAlert() {
-        guard !isShowingPermissionAlert else { return }
-        isShowingPermissionAlert = true
-        defer { isShowingPermissionAlert = false }
-
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = L10n.tr("alert.permission.title")
-        alert.informativeText = L10n.tr("alert.permission.message")
-        alert.addButton(withTitle: L10n.tr("alert.permission.open_settings"))
-        alert.addButton(withTitle: L10n.tr("alert.permission.relaunch"))
-        alert.addButton(withTitle: L10n.tr("alert.cancel"))
-
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            ScreenCaptureService.openScreenRecordingSettings()
-        case .alertSecondButtonReturn:
-            Self.relaunchApp()
-        default:
-            break
         }
     }
 
@@ -299,7 +294,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func openPreferences() {
+    private func openPreferences(selecting tab: PreferencesTab? = nil) {
+        if let tab {
+            preferencesModel.selectedTab = tab
+        }
+        preferencesModel.refresh()
         if let existing = preferencesWindow {
             existing.title = L10n.tr("window.preferences")
             existing.makeKeyAndOrderFront(nil)
@@ -315,7 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         win.title = L10n.tr("window.preferences")
         win.center()
         win.isReleasedWhenClosed = false
-        win.contentView = NSHostingView(rootView: PreferencesView(onRelaunch: { Self.relaunchApp() }))
+        win.contentView = NSHostingView(rootView: PreferencesView(model: preferencesModel, onRelaunch: { Self.relaunchApp() }))
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         preferencesWindow = win

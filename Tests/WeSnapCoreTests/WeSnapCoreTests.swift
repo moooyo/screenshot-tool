@@ -381,6 +381,9 @@ struct WeSnapCoreTests {
         #expect(settings.appLanguage == .system)
         settings.appLanguage = .zhHans
         #expect(settings.appLanguage == .zhHans)
+        #expect(!settings.hasRequestedScreenRecordingPermission)
+        settings.hasRequestedScreenRecordingPermission = true
+        #expect(settings.hasRequestedScreenRecordingPermission)
     }
 
     @Test("ScreenCaptureService classifies Screen Recording TCC denial errors")

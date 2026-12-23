@@ -50,6 +50,7 @@ final class PreferencesModel {
     var hotKeyConflictWarning: String?
     var modelStatus: [WeSnapModelKind: Bool]
     var hasPermission: Bool
+    var hasRequestedPermission: Bool
 
     init() {
         self.appLanguage = settings.appLanguage
@@ -61,7 +62,12 @@ final class PreferencesModel {
         self.saveFormat = settings.saveFormat
         self.privacyThreshold = settings.privacyConfidenceThreshold
         self.modelStatus = ModelRegistry.shared.availableModels()
-        self.hasPermission = ScreenCaptureService.hasScreenRecordingPermission()
+        let granted = ScreenCaptureService.hasScreenRecordingPermission()
+        self.hasPermission = granted
+        if granted && settings.hasRequestedScreenRecordingPermission {
+            settings.hasRequestedScreenRecordingPermission = false
+        }
+        self.hasRequestedPermission = settings.hasRequestedScreenRecordingPermission
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
@@ -122,9 +128,24 @@ final class PreferencesModel {
         NSWorkspace.shared.activateFileViewerSelecting([saveDirectoryURL])
     }
 
+    func requestScreenRecordingPermission() {
+        settings.hasRequestedScreenRecordingPermission = true
+        hasRequestedPermission = true
+        ScreenCaptureService.requestScreenRecordingPermission()
+    }
+
+    func openScreenRecordingSettings() {
+        ScreenCaptureService.openScreenRecordingSettings()
+    }
+
     func refresh() {
         modelStatus = ModelRegistry.shared.availableModels()
-        hasPermission = ScreenCaptureService.hasScreenRecordingPermission()
+        let granted = ScreenCaptureService.hasScreenRecordingPermission()
+        hasPermission = granted
+        if granted && settings.hasRequestedScreenRecordingPermission {
+            settings.hasRequestedScreenRecordingPermission = false
+        }
+        hasRequestedPermission = settings.hasRequestedScreenRecordingPermission
     }
 }
 
@@ -275,15 +296,21 @@ struct PreferencesView: View {
                         Text(L10n.tr(model.hasPermission ? "prefs.permissions.granted" : "prefs.permissions.required"))
                         Spacer()
                         if !model.hasPermission {
-                            Button(L10n.tr("prefs.permissions.open_settings")) {
-                                ScreenCaptureService.requestScreenRecordingPermission()
-                                ScreenCaptureService.openScreenRecordingSettings()
+                            if !model.hasRequestedPermission {
+                                Button(L10n.tr("prefs.permissions.request")) {
+                                    model.requestScreenRecordingPermission()
+                                }
+                                .controlSize(.small)
+                            } else {
+                                Button(L10n.tr("prefs.permissions.open_settings")) {
+                                    model.openScreenRecordingSettings()
+                                }
+                                .controlSize(.small)
+                                Button(L10n.tr("prefs.permissions.relaunch")) {
+                                    onRelaunch()
+                                }
+                                .controlSize(.small)
                             }
-                            .controlSize(.small)
-                            Button(L10n.tr("prefs.permissions.relaunch")) {
-                                onRelaunch()
-                            }
-                            .controlSize(.small)
                         }
                     }
                     if !model.hasPermission {

@@ -18,13 +18,8 @@
 "window.preferences" = "WeSnap Preferences";
 "window.history" = "WeSnap Capture History";
 
-/* Alerts & Permissions */
+/* Alerts */
 "alert.capture_failed.title" = "Screen Capture Failed";
-"alert.permission.title" = "Screen Recording Permission Required";
-"alert.permission.message" = "WeSnap needs Screen Recording permission to capture your screen.\n\nEnable WeSnap in System Settings → Privacy & Security → Screen & System Audio Recording, then relaunch WeSnap.\n\nIf an older WeSnap entry is already listed, select it and click “-” to remove it before re-adding.";
-"alert.permission.open_settings" = "Open System Settings";
-"alert.permission.relaunch" = "Relaunch WeSnap";
-"alert.cancel" = "Cancel";
 
 /* Errors */
 "error.capture.no_display" = "No active display found for capture.";
@@ -62,9 +57,10 @@
 "prefs.section.permissions" = "Permissions";
 "prefs.permissions.granted" = "Screen Recording granted";
 "prefs.permissions.required" = "Screen Recording permission required";
+"prefs.permissions.request" = "Request Permission";
 "prefs.permissions.open_settings" = "Open Settings";
 "prefs.permissions.relaunch" = "Relaunch";
-"prefs.permissions.hint" = "Enable WeSnap in System Settings → Privacy & Security → Screen & System Audio Recording, then relaunch WeSnap.";
+"prefs.permissions.hint" = "Enable WeSnap in System Settings → Privacy & Security → Screen & System Audio Recording, then relaunch. If an older build is already listed, remove it with “-” first.";
 "prefs.section.models" = "Offline CoreML Models";
 "prefs.models.not_found" = "Models directory not found — run scripts/prepare_models.sh";
 "prefs.models.refresh" = "Refresh Status";
