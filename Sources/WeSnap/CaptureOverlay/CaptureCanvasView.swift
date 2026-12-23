@@ -25,6 +25,8 @@ final class CaptureCanvasView: NSView {
 
     private var dragMode: DragMode = .none
     private var mouseLocation: CGPoint = .zero
+    private var initialMouseLocation: CGPoint?
+    private var hasMovedMouse: Bool = false
     private var isMouseInside: Bool = false
     private var activeDraftAnnotation: AnnotationItem?
     private var ocrMarqueeRect: CGRect?
@@ -43,16 +45,18 @@ final class CaptureCanvasView: NSView {
         layer?.backgroundColor = NSColor.clear.cgColor
     }
 
-    /// Initializes cursor coordinates and hovered window synchronously before the overlay appears
-    /// so Frame 0 matches the actual pointer position without a delayed `mouseEntered` snap.
+    /// Records the launch pointer position without snapping a window yet;
+    /// window snapping and the magnifier begin only once the user moves the pointer.
     func syncInitialMousePosition() {
         let globalMouse = NSEvent.mouseLocation
         let sf = state.display.screenFrame
         let local = CGPoint(x: globalMouse.x - sf.minX, y: sf.maxY - globalMouse.y)
+        initialMouseLocation = local
+        hasMovedMouse = false
+        state.hoveredWindow = nil
         if bounds.contains(local) {
             isMouseInside = true
             mouseLocation = local
-            updateHoverWindow()
         }
         needsDisplay = true
     }
@@ -95,8 +99,12 @@ final class CaptureCanvasView: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         isMouseInside = true
-        mouseLocation = convert(event.locationInWindow, from: nil)
-        updateHoverWindow()
+        let pt = convert(event.locationInWindow, from: nil)
+        mouseLocation = pt
+        markMouseMovedIfNeeded(to: pt)
+        if hasMovedMouse {
+            updateHoverWindow()
+        }
         needsDisplay = true
     }
 
@@ -107,9 +115,24 @@ final class CaptureCanvasView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         isMouseInside = true
-        mouseLocation = convert(event.locationInWindow, from: nil)
-        updateHoverWindow()
-        needsDisplay = true
+        let pt = convert(event.locationInWindow, from: nil)
+        mouseLocation = pt
+        markMouseMovedIfNeeded(to: pt)
+        if hasMovedMouse {
+            updateHoverWindow()
+            needsDisplay = true
+        }
+    }
+
+    private func markMouseMovedIfNeeded(to pt: CGPoint) {
+        guard !hasMovedMouse else { return }
+        if let origin = initialMouseLocation {
+            if hypot(pt.x - origin.x, pt.y - origin.y) >= 3 {
+                hasMovedMouse = true
+            }
+        } else {
+            hasMovedMouse = true
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -348,10 +371,10 @@ final class CaptureCanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
 
-        // 1. Subtle neutral-gray dimming scrim (base frozen screenshot is rendered by the GPU backdrop layer beneath).
+        // 1. Dimming scrim (base frozen screenshot is rendered by the GPU backdrop layer beneath).
         let activeRect: CGRect? = state.selectionRect ?? state.hoveredWindow?.frame
         ctx.saveGState()
-        ctx.setFillColor(NSColor(srgbRed: 0.08, green: 0.09, blue: 0.11, alpha: 0.24).cgColor)
+        ctx.setFillColor(NSColor(srgbRed: 0.06, green: 0.07, blue: 0.09, alpha: 0.36).cgColor)
         if let r = activeRect, r.width >= 2, r.height >= 2 {
             let path = CGMutablePath()
             path.addRect(bounds)
@@ -466,7 +489,7 @@ final class CaptureCanvasView: NSView {
         }
 
         // 4. Pixel magnifier loupe
-        if isMouseInside && (!state.isSelectionConfirmed || isCreatingSelection) {
+        if isMouseInside && ((hasMovedMouse && !state.isSelectionConfirmed) || isCreatingSelection) {
             drawMagnifier(at: mouseLocation, ctx: ctx)
         }
     }
