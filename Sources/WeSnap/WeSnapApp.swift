@@ -304,12 +304,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         preferencesModel.refresh()
         if let existing = preferencesWindow {
             existing.title = L10n.tr("window.preferences")
+            resizePreferencesWindow(toContentHeight: preferencesModel.preferredContentHeight, animated: true)
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
+        let initialHeight = preferencesModel.preferredContentHeight
         let win = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 520, height: 764),
+            contentRect: CGRect(x: 0, y: 0, width: 520, height: initialHeight),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -317,10 +319,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         win.title = L10n.tr("window.preferences")
         win.center()
         win.isReleasedWhenClosed = false
-        win.contentView = NSHostingView(rootView: PreferencesView(model: preferencesModel, onRelaunch: { Self.relaunchApp() }))
+        win.contentView = NSHostingView(
+            rootView: PreferencesView(
+                model: preferencesModel,
+                onRelaunch: { Self.relaunchApp() },
+                onPreferredHeightChange: { [weak self] newHeight in
+                    self?.resizePreferencesWindow(toContentHeight: newHeight, animated: true)
+                }
+            )
+        )
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         preferencesWindow = win
+    }
+
+    private func resizePreferencesWindow(toContentHeight contentHeight: CGFloat, animated: Bool) {
+        guard let win = preferencesWindow else { return }
+        let targetContentRect = CGRect(origin: .zero, size: NSSize(width: 520, height: contentHeight))
+        var newFrame = win.frameRect(forContentRect: targetContentRect)
+        guard abs(newFrame.height - win.frame.height) > 0.5 else { return }
+        // Keep the top-left corner pinned like native macOS Preferences windows.
+        newFrame.origin.x = win.frame.origin.x
+        newFrame.origin.y = win.frame.maxY - newFrame.height
+        if let vf = (win.screen ?? NSScreen.main)?.visibleFrame {
+            if newFrame.minY < vf.minY + 8 {
+                newFrame.origin.y = vf.minY + 8
+            }
+            if newFrame.maxY > vf.maxY - 8 {
+                newFrame.origin.y = vf.maxY - newFrame.height - 8
+            }
+        }
+        win.setFrame(newFrame, display: true, animate: animated)
     }
 
     private func openHistory() {

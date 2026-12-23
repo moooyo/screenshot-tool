@@ -157,6 +157,21 @@ final class PreferencesModel {
         ScreenCaptureService.openAccessibilitySettings()
     }
 
+    var preferredContentHeight: CGFloat {
+        switch selectedTab {
+        case .general:
+            var h: CGFloat = 544
+            if launchAtLoginError != nil { h += 24 }
+            if hotKeyConflictWarning != nil { h += 24 }
+            return h
+        case .models:
+            var h: CGFloat = 656
+            if !hasPermission { h += 58 }
+            if !hasAccessibilityPermission { h += 46 }
+            return h
+        }
+    }
+
     func refresh() {
         modelStatus = ModelRegistry.shared.availableModels()
         let granted = ScreenCaptureService.hasScreenRecordingPermission()
@@ -178,10 +193,16 @@ final class PreferencesModel {
 struct PreferencesView: View {
     @Bindable var model: PreferencesModel
     var onRelaunch: () -> Void
+    var onPreferredHeightChange: (CGFloat) -> Void
 
-    init(model: PreferencesModel = PreferencesModel(), onRelaunch: @escaping () -> Void = {}) {
+    init(
+        model: PreferencesModel = PreferencesModel(),
+        onRelaunch: @escaping () -> Void = {},
+        onPreferredHeightChange: @escaping (CGFloat) -> Void = { _ in }
+    ) {
         self.model = model
         self.onRelaunch = onRelaunch
+        self.onPreferredHeightChange = onPreferredHeightChange
     }
 
     var body: some View {
@@ -207,9 +228,13 @@ struct PreferencesView: View {
             }
             .formStyle(.grouped)
         }
-        .frame(width: 520, height: 764)
+        .frame(width: 520)
+        .frame(maxHeight: .infinity, alignment: .top)
         .id(model.appLanguage)
         .environment(\.locale, L10n.currentLocale)
+        .onChange(of: model.preferredContentHeight) { _, newHeight in
+            onPreferredHeightChange(newHeight)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refresh()
         }
