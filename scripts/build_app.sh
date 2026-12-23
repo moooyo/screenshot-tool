@@ -22,6 +22,10 @@ if [[ -d "$REPO_ROOT/Resources/Models" ]]; then
   cp -R "$REPO_ROOT/Resources/Models/"* "$OUT_APP/Contents/Resources/Models/" 2>/dev/null || true
 fi
 
+if [[ -f "$REPO_ROOT/Resources/AppIcon.icns" ]]; then
+  cp "$REPO_ROOT/Resources/AppIcon.icns" "$OUT_APP/Contents/Resources/AppIcon.icns"
+fi
+
 # Copy SwiftPM resource bundles so `Bundle.module` also resolves cleanly inside the packaged .app.
 for res_bundle in "$BIN_DIR"/*.bundle; do
   if [[ -d "$res_bundle" ]]; then
@@ -56,6 +60,8 @@ cat > "$OUT_APP/Contents/Info.plist" << 'PLIST'
     </array>
     <key>CFBundleExecutable</key>
     <string>WeSnap</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.moooyo.wesnap</string>
     <key>CFBundleInfoDictionaryVersion</key>
