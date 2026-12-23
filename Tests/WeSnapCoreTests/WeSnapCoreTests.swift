@@ -606,7 +606,7 @@ struct WeSnapCoreTests {
         let paddedAvatar = PrivacyDetector.paddedRect(avatar, category: .avatar, imageBounds: bounds)
         #expect(paddedAvatar.minX < avatar.minX && paddedAvatar.maxX > avatar.maxX)
         #expect(paddedAvatar.minY < avatar.minY && paddedAvatar.maxY > avatar.maxY)
-        #expect(paddedAvatar.width - avatar.width >= 6)
+        #expect(paddedAvatar.width - avatar.width >= 4)
 
         // Text-like box near top-left edge clamps cleanly to (0, 0)
         let edgeNick = CGRect(x: 2, y: 1, width: 120, height: 32)

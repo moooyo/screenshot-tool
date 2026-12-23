@@ -169,11 +169,11 @@ public final class PrivacyDetector: @unchecked Sendable {
         let padY: CGFloat
         switch category {
         case .avatar, .face:
-            padX = min(10, max(3, rect.width * 0.04))
-            padY = min(10, max(3, rect.height * 0.04))
+            padX = min(6, max(2, rect.width * 0.025))
+            padY = min(6, max(2, rect.height * 0.025))
         case .nickname, .codeOrID, .chatText:
-            padX = min(14, max(4, rect.width * 0.06))
-            padY = min(10, max(3, rect.height * 0.10))
+            padX = min(8, max(2, rect.width * 0.035))
+            padY = min(5, max(2, rect.height * 0.05))
         }
         return rect.insetBy(dx: -padX, dy: -padY).intersection(imageBounds)
     }
