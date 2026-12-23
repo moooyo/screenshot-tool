@@ -33,12 +33,28 @@ final class CaptureCanvasView: NSView {
     private var trackingAreaRef: NSTrackingArea?
 
     override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { true }
 
     init(frame: CGRect, state: CaptureSessionState) {
         self.state = state
         super.init(frame: frame)
         wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    /// Initializes cursor coordinates and hovered window synchronously before the overlay appears
+    /// so Frame 0 matches the actual pointer position without a delayed `mouseEntered` snap.
+    func syncInitialMousePosition() {
+        let globalMouse = NSEvent.mouseLocation
+        let sf = state.display.screenFrame
+        let local = CGPoint(x: globalMouse.x - sf.minX, y: sf.maxY - globalMouse.y)
+        if bounds.contains(local) {
+            isMouseInside = true
+            mouseLocation = local
+            updateHoverWindow()
+        }
+        needsDisplay = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
@@ -332,13 +348,10 @@ final class CaptureCanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
 
-        // 1. Base frozen screenshot
-        drawCGImage(state.display.image, in: bounds, ctx: ctx)
-
-        // 2. Dimming scrim
+        // 1. Subtle neutral-gray dimming scrim (base frozen screenshot is rendered by the GPU backdrop layer beneath).
         let activeRect: CGRect? = state.selectionRect ?? state.hoveredWindow?.frame
         ctx.saveGState()
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.38).cgColor)
+        ctx.setFillColor(NSColor(srgbRed: 0.08, green: 0.09, blue: 0.11, alpha: 0.24).cgColor)
         if let r = activeRect, r.width >= 2, r.height >= 2 {
             let path = CGMutablePath()
             path.addRect(bounds)

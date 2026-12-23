@@ -92,6 +92,7 @@ public enum ScreenCaptureService {
         let displayID: CGDirectDisplayID
         let frame: CGRect
         let scaleFactor: CGFloat
+        let supportsDisplayP3: Bool
     }
 
     @MainActor
@@ -107,7 +108,8 @@ public enum ScreenCaptureService {
         return ActiveScreenSnapshot(
             displayID: CGDirectDisplayID(screenNumber.uint32Value),
             frame: screen.frame,
-            scaleFactor: screen.backingScaleFactor
+            scaleFactor: screen.backingScaleFactor,
+            supportsDisplayP3: screen.canRepresent(.p3)
         )
     }
 
@@ -135,9 +137,13 @@ public enum ScreenCaptureService {
         let filter = SCContentFilter(display: scDisplay, excludingApplications: excludedApps, exceptingWindows: [])
 
         let scale = screenSnap.scaleFactor
+        let displayMode = CGDisplayCopyDisplayMode(scDisplay.displayID)
         let config = SCStreamConfiguration()
-        config.width = Int(CGFloat(scDisplay.width) * scale)
-        config.height = Int(CGFloat(scDisplay.height) * scale)
+        config.width = displayMode?.pixelWidth ?? Int((CGFloat(scDisplay.width) * scale).rounded())
+        config.height = displayMode?.pixelHeight ?? Int((CGFloat(scDisplay.height) * scale).rounded())
+        config.scalesToFit = false
+        config.captureResolution = .best
+        config.colorSpaceName = screenSnap.supportsDisplayP3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB
         config.showsCursor = false
         config.capturesAudio = false
         config.pixelFormat = kCVPixelFormatType_32BGRA

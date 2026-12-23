@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
 import WeSnapCore
@@ -8,6 +9,7 @@ import WeSnapCore
 final class CaptureOverlayController: NSObject {
     private let state: CaptureSessionState
     private let panel: KeyablePanel
+    private let backdropView: NSView
     private let canvasView: CaptureCanvasView
     private var toolbarHost: NSHostingView<FloatingToolbarView>?
     private var keyMonitor: Any?
@@ -32,17 +34,30 @@ final class CaptureOverlayController: NSObject {
         p.level = .screenSaver
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         p.backgroundColor = .clear
-        p.isOpaque = false
+        p.isOpaque = true
         p.hasShadow = false
+        p.animationBehavior = .none
         p.ignoresMouseEvents = false
         p.acceptsMouseMovedEvents = true
         self.panel = p
 
-        let canvas = CaptureCanvasView(frame: CGRect(origin: .zero, size: display.screenFrame.size), state: state)
+        // Non-flipped GPU backdrop view displays the frozen 1:1 screenshot immediately with zero shift or CPU redraw.
+        let size = display.screenFrame.size
+        let backdrop = NSView(frame: CGRect(origin: .zero, size: size))
+        backdrop.wantsLayer = true
+        backdrop.layer?.contents = display.image
+        backdrop.layer?.contentsGravity = .resize
+        backdrop.layer?.contentsScale = display.scaleFactor
+        self.backdropView = backdrop
+
+        let canvas = CaptureCanvasView(frame: CGRect(origin: .zero, size: size), state: state)
+        canvas.autoresizingMask = [.width, .height]
+        canvas.alphaValue = 0
         self.canvasView = canvas
         super.init()
 
-        p.contentView = canvas
+        backdrop.addSubview(canvas)
+        p.contentView = backdrop
 
         canvas.onSelectionChanged = { [weak self] in
             self?.layoutToolbar()
@@ -73,11 +88,23 @@ final class CaptureOverlayController: NSObject {
     }
 
     func show() {
-        NSApp.activate(ignoringOtherApps: true)
+        // Pre-sync cursor & hovered window and cover the screen with the 1:1 frozen frame BEFORE activating WeSnap
+        // so the previously active app behind us deactivates invisibly with zero visible flash or shift.
+        canvasView.syncInitialMousePosition()
         panel.setFrame(state.display.screenFrame, display: true)
-        panel.makeKeyAndOrderFront(nil)
+        canvasView.displayIfNeeded()
+        panel.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKey()
         panel.makeFirstResponder(canvasView)
         installKeyMonitor()
+
+        // Smoothly fade in the subtle gray scrim and snap chrome after the seamless freeze.
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.12
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            canvasView.animator().alphaValue = 1.0
+        }
     }
 
     func close() {
@@ -293,4 +320,9 @@ final class CaptureOverlayController: NSObject {
 final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    /// Prevent AppKit from nudging fullscreen borderless overlays below the menu bar or notch.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 }
