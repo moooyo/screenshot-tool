@@ -48,7 +48,7 @@ final class HotKeyRecorderButton: NSButton {
     }
 
     private func refreshTitle() {
-        title = isRecording ? "Press shortcut…" : hotKey.displayString
+        title = isRecording ? L10n.tr("prefs.shortcut.recording") : hotKey.displayString
         contentTintColor = isRecording ? .controlAccentColor : nil
     }
 

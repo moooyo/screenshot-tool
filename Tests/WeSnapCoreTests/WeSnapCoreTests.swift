@@ -3,6 +3,7 @@ import Foundation
 import CoreGraphics
 import CoreImage
 import AppKit
+import ScreenCaptureKit
 @testable import WeSnapCore
 
 @Suite("WeSnapCore End-to-End Tests")
@@ -346,5 +347,49 @@ struct WeSnapCoreTests {
         let engine = QBarEngine()
         let hits = try engine.scan(in: qrImg)
         #expect(hits.contains(where: { $0.payload == payload }), "Expected QR payload '\(payload)', got \(hits)")
+    }
+
+    @Test("Localization provides complete en and zh-Hans parity and resolves AppLanguage")
+    func testLocalizationParityAndResolution() throws {
+        let enBundle = L10n.bundle(for: .en)
+        let zhBundle = L10n.bundle(for: .zhHans)
+        let enURL = try #require(enBundle.url(forResource: "Localizable", withExtension: "strings"))
+        let zhURL = try #require(zhBundle.url(forResource: "Localizable", withExtension: "strings"))
+
+        let enDict = try #require(NSDictionary(contentsOf: enURL) as? [String: String])
+        let zhDict = try #require(NSDictionary(contentsOf: zhURL) as? [String: String])
+
+        #expect(!enDict.isEmpty)
+        #expect(Set(enDict.keys) == Set(zhDict.keys))
+        for (key, value) in zhDict {
+            #expect(!value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty zh-Hans translation for \(key)")
+        }
+
+        #expect(L10n.effectiveLanguageCode(for: .en, preferredLanguages: ["zh-Hans-CN"]) == "en")
+        #expect(L10n.effectiveLanguageCode(for: .zhHans, preferredLanguages: ["en-US"]) == "zh-Hans")
+        #expect(L10n.effectiveLanguageCode(for: .system, preferredLanguages: ["zh-Hans-CN", "en-US"]) == "zh-Hans")
+        #expect(L10n.effectiveLanguageCode(for: .system, preferredLanguages: ["en-US"]) == "en")
+
+        #expect(L10n.tr("prefs.tab.general", language: .zhHans) == "通用")
+        #expect(L10n.tr("prefs.tab.general", language: .en) == "General")
+        #expect(L10n.tr("menu.capture", language: .zhHans, "⌘⇧A") == "截取屏幕 (⌘⇧A)")
+
+        let suiteName = "com.moooyo.wesnap.test.lang.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = WeSnapSettings(defaults: defaults)
+        #expect(settings.appLanguage == .system)
+        settings.appLanguage = .zhHans
+        #expect(settings.appLanguage == .zhHans)
+    }
+
+    @Test("ScreenCaptureService classifies Screen Recording TCC denial errors")
+    func testPermissionErrorClassification() {
+        #expect(ScreenCaptureService.isPermissionDeniedError(ScreenCaptureError.permissionDenied))
+        let scDenied = NSError(domain: SCStreamErrorDomain, code: SCStreamError.userDeclined.rawValue)
+        #expect(ScreenCaptureService.isPermissionDeniedError(scDenied))
+        #expect(!ScreenCaptureService.isPermissionDeniedError(ScreenCaptureError.noDisplayFound))
+        let other = NSError(domain: NSCocoaErrorDomain, code: 1)
+        #expect(!ScreenCaptureService.isPermissionDeniedError(other))
     }
 }

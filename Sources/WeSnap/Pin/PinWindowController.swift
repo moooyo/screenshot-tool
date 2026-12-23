@@ -80,12 +80,12 @@ final class PinWindowController: NSObject, NSWindowDelegate {
                 panel.alphaValue = 0.65
             }
             contentView.setHovered(false)
-            contentView.showToast("Click-through ON (restore from menu bar)")
+            contentView.showToast(L10n.tr("pin.toast.click_through_on"))
         } else {
             if panel.alphaValue < 0.9 {
                 panel.alphaValue = 1.0
             }
-            contentView.showToast("Click-through OFF")
+            contentView.showToast(L10n.tr("pin.toast.click_through_off"))
         }
         onClickThroughChanged?()
     }
@@ -93,14 +93,14 @@ final class PinWindowController: NSObject, NSWindowDelegate {
     func toggleAlwaysOnTop() {
         isAlwaysOnTop.toggle()
         panel.level = isAlwaysOnTop ? .floating : .normal
-        contentView.showToast(isAlwaysOnTop ? "Pinned on top" : "Normal window level")
+        contentView.showToast(L10n.tr(isAlwaysOnTop ? "pin.toast.pinned_top" : "pin.toast.normal_level"))
     }
 
     func handleScroll(deltaY: CGFloat, optionPressed: Bool) {
         if optionPressed {
             let newAlpha = max(0.2, min(1.0, panel.alphaValue + deltaY * 0.018))
             panel.alphaValue = newAlpha
-            contentView.showToast("Opacity \(Int((newAlpha * 100).rounded()))%")
+            contentView.showToast(L10n.tr("pin.toast.opacity", Int((newAlpha * 100).rounded())))
             return
         }
         let factor: CGFloat = deltaY > 0 ? 1.06 : 0.94
@@ -135,14 +135,14 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         ocrResult = nil
         rebuildDisplayedImage()
         resizePanelForCurrentOrientation()
-        contentView.showToast("Rotated \(rotationDegrees)°")
+        contentView.showToast(L10n.tr("pin.toast.rotated", rotationDegrees))
     }
 
     func toggleFlipHorizontal() {
         flippedHorizontally.toggle()
         ocrResult = nil
         rebuildDisplayedImage()
-        contentView.showToast(flippedHorizontally ? "Flipped horizontally" : "Unflipped")
+        contentView.showToast(L10n.tr(flippedHorizontally ? "pin.toast.flipped" : "pin.toast.unflipped"))
     }
 
     func resetView() {
@@ -153,19 +153,19 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         if isClickThrough { setClickThrough(false) }
         rebuildDisplayedImage()
         resizePanelForCurrentOrientation()
-        contentView.showToast("Reset 100%")
+        contentView.showToast(L10n.tr("pin.toast.reset"))
     }
 
     func copyImage() {
         ImageUtils.copyToPasteboard(displayedImage)
-        contentView.showToast("Copied image")
+        contentView.showToast(L10n.tr("pin.toast.copied_image"))
     }
 
     func saveImage() {
         let settings = WeSnapSettings.shared
         if settings.autoSaveWithoutDialog {
             if let saved = try? settings.quickSave(displayedImage, prefix: "WeSnap_Pin") {
-                contentView.showToast("Saved \(saved.lastPathComponent)")
+                contentView.showToast(L10n.tr("pin.toast.saved", saved.lastPathComponent))
                 return
             }
         }
@@ -175,7 +175,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         sp.nameFieldStringValue = settings.suggestedFilename(prefix: "WeSnap_Pin")
         if sp.runModal() == .OK, let url = sp.url {
             try? ImageUtils.save(displayedImage, to: url)
-            contentView.showToast("Saved \(url.lastPathComponent)")
+            contentView.showToast(L10n.tr("pin.toast.saved", url.lastPathComponent))
         }
     }
 
@@ -184,30 +184,30 @@ final class PinWindowController: NSObject, NSWindowDelegate {
             privacyStyle = style
             if privacyApplied {
                 rebuildDisplayedImage()
-                contentView.showToast("Privacy: \(style.title)")
+                contentView.showToast(L10n.tr("pin.toast.privacy_style", style.title))
                 return
             }
         }
         if privacyApplied && style == nil {
             privacyApplied = false
             rebuildDisplayedImage()
-            contentView.showToast("Auto privacy off")
+            contentView.showToast(L10n.tr("pin.toast.privacy_off"))
             return
         }
         if privacyRegions != nil {
             privacyApplied = true
             rebuildDisplayedImage()
-            contentView.showToast("Privacy: \(privacyStyle.title)")
+            contentView.showToast(L10n.tr("pin.toast.privacy_style", privacyStyle.title))
             return
         }
 
-        contentView.showToast("Detecting privacy areas...")
+        contentView.showToast(L10n.tr("pin.toast.privacy_detecting"))
         let src = baseImage
         let thresh = Float(WeSnapSettings.shared.privacyConfidenceThreshold)
         Task.detached(priority: .userInitiated) {
             let detector = PrivacyDetector()
             guard let regions = try? detector.detect(in: src, confidenceThreshold: thresh) else {
-                await MainActor.run { self.contentView.showToast("Privacy model unavailable") }
+                await MainActor.run { self.contentView.showToast(L10n.tr("pin.toast.privacy_unavailable")) }
                 return
             }
             await MainActor.run {
@@ -215,7 +215,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
                 self.privacyApplied = true
                 self.rebuildDisplayedImage()
                 let count = regions.filter(\.enabled).count
-                self.contentView.showToast(count > 0 ? "Masked \(count) privacy areas" : "No avatars/nicknames found")
+                self.contentView.showToast(count > 0 ? L10n.tr("pin.toast.privacy_masked", count) : L10n.tr("pin.toast.privacy_none"))
             }
         }
     }
@@ -224,47 +224,47 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         if ocrResult != nil {
             ocrResult = nil
             contentView.needsDisplay = true
-            contentView.showToast("OCR overlay off")
+            contentView.showToast(L10n.tr("pin.toast.ocr_off"))
             return
         }
-        contentView.showToast("Running offline OCR...")
+        contentView.showToast(L10n.tr("pin.toast.ocr_running"))
         let src = displayedImage
         Task.detached(priority: .userInitiated) {
             let engine = OCREngine()
             guard let res = try? engine.recognize(in: src, detectParagraphs: true) else {
-                await MainActor.run { self.contentView.showToast("OCR model unavailable") }
+                await MainActor.run { self.contentView.showToast(L10n.tr("pin.toast.ocr_unavailable")) }
                 return
             }
             await MainActor.run {
                 if res.lines.isEmpty {
-                    self.contentView.showToast("No text detected")
+                    self.contentView.showToast(L10n.tr("pin.toast.ocr_none"))
                 } else {
                     self.ocrResult = res
                     self.contentView.needsDisplay = true
                     ImageUtils.copyTextToPasteboard(res.fullText)
-                    self.contentView.showToast("Copied \(res.lines.count) OCR lines (click any line)")
+                    self.contentView.showToast(L10n.tr("pin.toast.ocr_copied", res.lines.count))
                 }
             }
         }
     }
 
     func runQBarScan() {
-        contentView.showToast("Scanning QR...")
+        contentView.showToast(L10n.tr("pin.toast.qr_scanning"))
         let src = displayedImage
         Task.detached(priority: .userInitiated) {
             let engine = QBarEngine()
             guard let hits = try? engine.scan(in: src) else {
-                await MainActor.run { self.contentView.showToast("QBar unavailable") }
+                await MainActor.run { self.contentView.showToast(L10n.tr("pin.toast.qr_unavailable")) }
                 return
             }
             await MainActor.run {
                 guard let first = hits.first else {
-                    self.contentView.showToast("No QR / barcode found")
+                    self.contentView.showToast(L10n.tr("pin.toast.qr_none"))
                     return
                 }
                 ImageUtils.copyTextToPasteboard(first.payload)
                 let preview = first.payload.count > 32 ? String(first.payload.prefix(32)) + "…" : first.payload
-                self.contentView.showToast("Copied QR: \(preview)")
+                self.contentView.showToast(L10n.tr("pin.toast.qr_copied", preview))
             }
         }
     }
@@ -272,7 +272,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
     func copyOCRLine(_ line: OCRLine) {
         ImageUtils.copyTextToPasteboard(line.text)
         let preview = line.text.count > 28 ? String(line.text.prefix(28)) + "…" : line.text
-        contentView.showToast("Copied: \(preview)")
+        contentView.showToast(L10n.tr("pin.toast.copied_text", preview))
     }
 
     private func currentOrientedSize() -> CGSize {
@@ -406,10 +406,10 @@ private final class PinCanvasView: NSView {
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let items: [(String, String, Selector)] = [
-            ("eye.slash.fill", "Auto Privacy (M)", #selector(actPrivacy)),
-            ("text.viewfinder", "Offline OCR (O)", #selector(actOCR)),
-            ("doc.on.doc", "Copy Image (⌘C)", #selector(actCopy)),
-            ("xmark", "Close (Esc)", #selector(actClose)),
+            ("eye.slash.fill", L10n.tr("pin.tooltip.privacy"), #selector(actPrivacy)),
+            ("text.viewfinder", L10n.tr("pin.tooltip.ocr"), #selector(actOCR)),
+            ("doc.on.doc", L10n.tr("pin.tooltip.copy"), #selector(actCopy)),
+            ("xmark", L10n.tr("pin.tooltip.close"), #selector(actClose)),
         ]
         for (sym, tip, sel) in items {
             let btn = NSButton()
@@ -546,7 +546,7 @@ private final class PinCanvasView: NSView {
         if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
             if let ocr = owner?.ocrResult, !ocr.fullText.isEmpty {
                 ImageUtils.copyTextToPasteboard(ocr.fullText)
-                showToast("Copied all OCR text")
+                showToast(L10n.tr("pin.toast.ocr_copied_all"))
             } else {
                 owner?.copyImage()
             }
@@ -580,33 +580,33 @@ private final class PinCanvasView: NSView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let m = NSMenu()
-        m.addItem(withTitle: "Copy Image (⌘C)", action: #selector(actCopy), keyEquivalent: "").target = self
-        m.addItem(withTitle: "Save PNG... (⌘S)", action: #selector(actSave), keyEquivalent: "").target = self
+        m.addItem(withTitle: L10n.tr("pin.menu.copy"), action: #selector(actCopy), keyEquivalent: "").target = self
+        m.addItem(withTitle: L10n.tr("pin.menu.save"), action: #selector(actSave), keyEquivalent: "").target = self
         m.addItem(.separator())
 
-        let privacyItem = NSMenuItem(title: "Auto Privacy Redaction", action: nil, keyEquivalent: "")
+        let privacyItem = NSMenuItem(title: L10n.tr("pin.menu.privacy"), action: nil, keyEquivalent: "")
         let privacyMenu = NSMenu()
-        privacyMenu.addItem(withTitle: "Toggle On/Off (M)", action: #selector(actPrivacy), keyEquivalent: "").target = self
+        privacyMenu.addItem(withTitle: L10n.tr("pin.menu.privacy.toggle"), action: #selector(actPrivacy), keyEquivalent: "").target = self
         privacyMenu.addItem(.separator())
-        privacyMenu.addItem(withTitle: "Mosaic Style", action: #selector(actPrivacyMosaic), keyEquivalent: "").target = self
-        privacyMenu.addItem(withTitle: "Blur Style", action: #selector(actPrivacyBlur), keyEquivalent: "").target = self
-        privacyMenu.addItem(withTitle: "Solid Mask Style", action: #selector(actPrivacySolid), keyEquivalent: "").target = self
+        privacyMenu.addItem(withTitle: L10n.tr("pin.menu.privacy.mosaic"), action: #selector(actPrivacyMosaic), keyEquivalent: "").target = self
+        privacyMenu.addItem(withTitle: L10n.tr("pin.menu.privacy.blur"), action: #selector(actPrivacyBlur), keyEquivalent: "").target = self
+        privacyMenu.addItem(withTitle: L10n.tr("pin.menu.privacy.solid"), action: #selector(actPrivacySolid), keyEquivalent: "").target = self
         privacyItem.submenu = privacyMenu
         m.addItem(privacyItem)
 
-        m.addItem(withTitle: "Toggle Offline OCR Overlay (O)", action: #selector(actOCR), keyEquivalent: "").target = self
-        m.addItem(withTitle: "Scan & Copy QR / Barcode (Q)", action: #selector(actQR), keyEquivalent: "").target = self
+        m.addItem(withTitle: L10n.tr("pin.menu.ocr"), action: #selector(actOCR), keyEquivalent: "").target = self
+        m.addItem(withTitle: L10n.tr("pin.menu.qr"), action: #selector(actQR), keyEquivalent: "").target = self
         m.addItem(.separator())
 
-        m.addItem(withTitle: "Rotate 90° Clockwise (R)", action: #selector(actRotate), keyEquivalent: "").target = self
-        m.addItem(withTitle: "Flip Horizontally (H)", action: #selector(actFlip), keyEquivalent: "").target = self
-        let topItem = m.addItem(withTitle: "Always on Top (T)", action: #selector(actTop), keyEquivalent: "")
+        m.addItem(withTitle: L10n.tr("pin.menu.rotate"), action: #selector(actRotate), keyEquivalent: "").target = self
+        m.addItem(withTitle: L10n.tr("pin.menu.flip"), action: #selector(actFlip), keyEquivalent: "").target = self
+        let topItem = m.addItem(withTitle: L10n.tr("pin.menu.always_on_top"), action: #selector(actTop), keyEquivalent: "")
         topItem.target = self
         topItem.state = (owner?.isAlwaysOnTop == true) ? .on : .off
-        m.addItem(withTitle: "Click-Through Ghost Mode", action: #selector(actGhost), keyEquivalent: "").target = self
-        m.addItem(withTitle: "Reset Zoom & Opacity (0)", action: #selector(actReset), keyEquivalent: "").target = self
+        m.addItem(withTitle: L10n.tr("pin.menu.ghost"), action: #selector(actGhost), keyEquivalent: "").target = self
+        m.addItem(withTitle: L10n.tr("pin.menu.reset"), action: #selector(actReset), keyEquivalent: "").target = self
         m.addItem(.separator())
-        m.addItem(withTitle: "Close Pin (Esc)", action: #selector(actClose), keyEquivalent: "").target = self
+        m.addItem(withTitle: L10n.tr("pin.menu.close"), action: #selector(actClose), keyEquivalent: "").target = self
         return m
     }
 

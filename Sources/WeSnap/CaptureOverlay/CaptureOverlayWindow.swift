@@ -151,7 +151,7 @@ final class CaptureOverlayController: NSObject {
         if settings.autoSaveWithoutDialog {
             if let savedURL = try? settings.quickSave(img, prefix: "WeSnap") {
                 CaptureHistoryStore.shared.recordAsync(image: img, kind: .screenshot)
-                state.statusMessage = "Saved \(savedURL.lastPathComponent)"
+                state.statusMessage = L10n.tr("status.saved_file", savedURL.lastPathComponent)
                 close()
                 return
             }
@@ -225,14 +225,14 @@ final class CaptureOverlayController: NSObject {
                 case "a":
                     if let ocr = self.state.ocrResult {
                         self.state.selectedOCRLineIDs = Set(ocr.lines.map(\.id))
-                        self.state.statusMessage = "Selected all \(ocr.lines.count) OCR lines"
+                        self.state.statusMessage = L10n.tr("status.ocr.selected_all", ocr.lines.count)
                         self.canvasView.needsDisplay = true
                         return nil
                     }
                 case "c":
                     if self.state.ocrResult != nil, let txt = self.state.selectedOCRText() {
                         ImageUtils.copyTextToPasteboard(txt)
-                        self.state.statusMessage = "Copied \(self.state.selectedOCRLineIDs.count) OCR line(s) to clipboard"
+                        self.state.statusMessage = L10n.tr("status.ocr.copied_lines", self.state.selectedOCRLineIDs.count)
                         return nil
                     }
                     if self.state.isSelectionConfirmed {

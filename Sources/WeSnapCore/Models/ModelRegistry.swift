@@ -12,13 +12,13 @@ public enum WeSnapModelKind: String, CaseIterable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .privacyDetect: return "Privacy Detect (Auto Mosaic)"
-        case .textDet: return "OCR Text Detection"
-        case .textRec: return "OCR Chinese Recognition"
-        case .paragraphDet: return "OCR Paragraph Layout"
-        case .qbarDet: return "QBar QR Detection"
-        case .qbarSeg: return "QBar QR Segmentation"
-        case .deepSR: return "QBar 2x Super-Resolution"
+        case .privacyDetect: return L10n.tr("model.privacy_detect")
+        case .textDet: return L10n.tr("model.text_det")
+        case .textRec: return L10n.tr("model.text_rec")
+        case .paragraphDet: return L10n.tr("model.paragraph_det")
+        case .qbarDet: return L10n.tr("model.qbar_det")
+        case .qbarSeg: return L10n.tr("model.qbar_seg")
+        case .deepSR: return L10n.tr("model.deep_sr")
         }
     }
 }
@@ -31,11 +31,11 @@ public enum ModelRegistryError: Error, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .modelsDirectoryNotFound:
-            return "WeSnap CoreML models directory not found. Run scripts/prepare_models.sh first."
+            return L10n.tr("error.models.dir_not_found")
         case .modelNotFound(let kind, let dir):
-            return "Compiled CoreML model \(kind.rawValue).mlmodelc not found in \(dir.path)."
+            return L10n.tr("error.models.model_not_found", kind.rawValue, dir.path)
         case .charsetNotFound(let url):
-            return "OCR charset file not found at \(url.path)."
+            return L10n.tr("error.models.charset_not_found", url.path)
         }
     }
 }

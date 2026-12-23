@@ -4,9 +4,16 @@ import Observation
 import WeSnapCore
 
 enum PreferencesTab: String, CaseIterable, Identifiable {
-    case general = "General"
-    case models = "Models & Privacy"
+    case general
+    case models
     var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: return L10n.tr("prefs.tab.general")
+        case .models:  return L10n.tr("prefs.tab.models")
+        }
+    }
 }
 
 @MainActor
@@ -16,6 +23,9 @@ final class PreferencesModel {
 
     var selectedTab: PreferencesTab = .general
 
+    var appLanguage: AppLanguage {
+        didSet { settings.appLanguage = appLanguage }
+    }
     var captureHotKey: HotKeyDescriptor {
         didSet { settings.captureHotKey = captureHotKey }
     }
@@ -42,6 +52,7 @@ final class PreferencesModel {
     var hasPermission: Bool
 
     init() {
+        self.appLanguage = settings.appLanguage
         self.launchAtLogin = LaunchAtLoginManager.isEnabled
         self.captureHotKey = settings.captureHotKey
         self.longScreenshotHotKey = settings.longScreenshotHotKey
@@ -60,13 +71,13 @@ final class PreferencesModel {
             launchAtLoginError = nil
         } catch {
             launchAtLogin = LaunchAtLoginManager.isEnabled
-            launchAtLoginError = "Move WeSnap.app into /Applications to enable Launch at Login."
+            launchAtLoginError = L10n.tr("prefs.launch_at_login.error")
         }
     }
 
     func updateCaptureHotKey(_ hk: HotKeyDescriptor) {
         if hk == longScreenshotHotKey {
-            hotKeyConflictWarning = "Shortcut \(hk.displayString) is already used by Long Screenshot."
+            hotKeyConflictWarning = L10n.tr("prefs.shortcut.conflict.long", hk.displayString)
             return
         }
         hotKeyConflictWarning = nil
@@ -75,7 +86,7 @@ final class PreferencesModel {
 
     func updateLongScreenshotHotKey(_ hk: HotKeyDescriptor) {
         if hk == captureHotKey {
-            hotKeyConflictWarning = "Shortcut \(hk.displayString) is already used by Capture Screenshot."
+            hotKeyConflictWarning = L10n.tr("prefs.shortcut.conflict.capture", hk.displayString)
             return
         }
         hotKeyConflictWarning = nil
@@ -96,7 +107,7 @@ final class PreferencesModel {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.directoryURL = saveDirectoryURL
-        panel.prompt = "Choose Folder"
+        panel.prompt = L10n.tr("prefs.saving.choose_folder_prompt")
         if panel.runModal() == .OK, let url = panel.url {
             saveDirectoryURL = url
         }
@@ -119,16 +130,18 @@ final class PreferencesModel {
 
 struct PreferencesView: View {
     @Bindable var model: PreferencesModel
+    var onRelaunch: () -> Void
 
-    init(model: PreferencesModel = PreferencesModel()) {
+    init(model: PreferencesModel = PreferencesModel(), onRelaunch: @escaping () -> Void = {}) {
         self.model = model
+        self.onRelaunch = onRelaunch
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Tab", selection: $model.selectedTab) {
+            Picker("", selection: $model.selectedTab) {
                 ForEach(PreferencesTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
+                    Text(tab.title).tag(tab)
                 }
             }
             .pickerStyle(.segmented)
@@ -147,13 +160,18 @@ struct PreferencesView: View {
             }
             .formStyle(.grouped)
         }
-        .frame(width: 520, height: 675)
+        .frame(width: 520, height: 700)
+        .id(model.appLanguage)
+        .environment(\.locale, L10n.currentLocale)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refresh()
+        }
     }
 
     private var generalForm: some View {
         Form {
-            Section("Startup") {
-                Toggle("Launch WeSnap at Login", isOn: Binding(
+            Section(L10n.tr("prefs.section.startup")) {
+                Toggle(L10n.tr("prefs.launch_at_login"), isOn: Binding(
                     get: { model.launchAtLogin },
                     set: { model.setLaunchAtLogin($0) }
                 ))
@@ -162,16 +180,22 @@ struct PreferencesView: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
+                Picker(L10n.tr("prefs.language"), selection: $model.appLanguage) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Text(lang.displayName).tag(lang)
+                    }
+                }
+                .pickerStyle(.segmented)
             }
 
-            Section("Global Shortcuts") {
-                LabeledContent("Capture Screenshot") {
+            Section(L10n.tr("prefs.section.shortcuts")) {
+                LabeledContent(L10n.tr("prefs.shortcut.capture")) {
                     HotKeyRecorderView(hotKey: model.captureHotKey) { hk in
                         model.updateCaptureHotKey(hk)
                     }
                     .frame(width: 136, height: 24)
                 }
-                LabeledContent("Scrolling Long Screenshot") {
+                LabeledContent(L10n.tr("prefs.shortcut.long")) {
                     HotKeyRecorderView(hotKey: model.longScreenshotHotKey) { hk in
                         model.updateLongScreenshotHotKey(hk)
                     }
@@ -183,25 +207,25 @@ struct PreferencesView: View {
                         .foregroundStyle(.orange)
                 }
                 HStack {
-                    Text("Click a shortcut to record (Esc cancels)")
+                    Text(L10n.tr("prefs.shortcut.hint"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("Reset Defaults") {
+                    Button(L10n.tr("prefs.shortcut.reset")) {
                         model.resetHotKeys()
                     }
                     .controlSize(.small)
                 }
             }
 
-            Section("Saving") {
+            Section(L10n.tr("prefs.section.saving")) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("Default Folder")
+                        Text(L10n.tr("prefs.saving.default_folder"))
                         Spacer()
-                        Button("Reveal") { model.revealSaveDirectory() }
+                        Button(L10n.tr("prefs.saving.reveal")) { model.revealSaveDirectory() }
                             .controlSize(.small)
-                        Button("Choose…") { model.chooseSaveDirectory() }
+                        Button(L10n.tr("prefs.saving.choose")) { model.chooseSaveDirectory() }
                             .controlSize(.small)
                     }
                     Text(model.saveDirectoryURL.path)
@@ -212,9 +236,9 @@ struct PreferencesView: View {
                         .textSelection(.enabled)
                 }
 
-                Toggle("Quick Save directly to folder (skip Save dialog)", isOn: $model.autoSaveWithoutDialog)
+                Toggle(L10n.tr("prefs.saving.quick_save"), isOn: $model.autoSaveWithoutDialog)
 
-                Picker("Image Format", selection: $model.saveFormat) {
+                Picker(L10n.tr("prefs.saving.format"), selection: $model.saveFormat) {
                     ForEach(SaveImageFormat.allCases) { fmt in
                         Text(fmt.displayName).tag(fmt)
                     }
@@ -226,10 +250,10 @@ struct PreferencesView: View {
 
     private var modelsForm: some View {
         Form {
-            Section("Auto Privacy Redaction (PrivacyDetectV8)") {
+            Section(L10n.tr("prefs.section.privacy")) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("Detection Confidence Threshold")
+                        Text(L10n.tr("prefs.privacy.threshold"))
                         Spacer()
                         Text(String(format: "%.2f", model.privacyThreshold))
                             .monospacedDigit()
@@ -237,28 +261,40 @@ struct PreferencesView: View {
                     }
                     Slider(value: $model.privacyThreshold, in: 0.25...0.80, step: 0.05)
                         .labelsHidden()
-                    Text("Higher values reduce false hits on regular message text (recommended: 0.55).")
+                    Text(L10n.tr("prefs.privacy.hint"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
 
-            Section("Permissions") {
-                HStack {
-                    Image(systemName: model.hasPermission ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(model.hasPermission ? .green : .orange)
-                    Text(model.hasPermission ? "Screen Recording granted" : "Screen Recording permission required")
-                    Spacer()
-                    if !model.hasPermission {
-                        Button("Request") {
-                            ScreenCaptureService.requestScreenRecordingPermission()
-                            model.refresh()
+            Section(L10n.tr("prefs.section.permissions")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Image(systemName: model.hasPermission ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(model.hasPermission ? .green : .orange)
+                        Text(L10n.tr(model.hasPermission ? "prefs.permissions.granted" : "prefs.permissions.required"))
+                        Spacer()
+                        if !model.hasPermission {
+                            Button(L10n.tr("prefs.permissions.open_settings")) {
+                                ScreenCaptureService.requestScreenRecordingPermission()
+                                ScreenCaptureService.openScreenRecordingSettings()
+                            }
+                            .controlSize(.small)
+                            Button(L10n.tr("prefs.permissions.relaunch")) {
+                                onRelaunch()
+                            }
+                            .controlSize(.small)
                         }
+                    }
+                    if !model.hasPermission {
+                        Text(L10n.tr("prefs.permissions.hint"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
 
-            Section("Offline CoreML Models") {
+            Section(L10n.tr("prefs.section.models")) {
                 if let dir = ModelRegistry.shared.resolveModelsDirectory() {
                     Text(dir.path)
                         .font(.caption.monospaced())
@@ -267,7 +303,7 @@ struct PreferencesView: View {
                         .truncationMode(.middle)
                         .textSelection(.enabled)
                 } else {
-                    Text("Models directory not found — run scripts/prepare_models.sh")
+                    Text(L10n.tr("prefs.models.not_found"))
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
@@ -282,7 +318,7 @@ struct PreferencesView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Button("Refresh Model Status") {
+                Button(L10n.tr("prefs.models.refresh")) {
                     model.refresh()
                 }
             }

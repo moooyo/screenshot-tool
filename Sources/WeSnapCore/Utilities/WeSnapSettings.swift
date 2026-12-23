@@ -14,6 +14,7 @@ public enum SaveImageFormat: String, CaseIterable, Identifiable, Sendable {
 
 public extension Notification.Name {
     static let weSnapHotKeysDidChange = Notification.Name("com.moooyo.wesnap.hotKeysDidChange")
+    static let weSnapLanguageDidChange = Notification.Name("com.moooyo.wesnap.languageDidChange")
 }
 
 /// Centralized persistent settings for WeSnap backed by `UserDefaults`.
@@ -27,12 +28,25 @@ public final class WeSnapSettings: @unchecked Sendable {
         static let autoSaveWithoutDialog = "weSnap.autoSaveWithoutDialog"
         static let saveFormat = "weSnap.saveFormat"
         static let privacyThreshold = "privacyConfidenceThreshold"
+        static let appLanguage = "weSnap.appLanguage"
     }
 
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+    }
+
+    public var appLanguage: AppLanguage {
+        get {
+            guard let raw = defaults.string(forKey: Keys.appLanguage),
+                  let lang = AppLanguage(rawValue: raw) else { return .system }
+            return lang
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: Keys.appLanguage)
+            NotificationCenter.default.post(name: .weSnapLanguageDidChange, object: nil)
+        }
     }
 
     public var captureHotKey: HotKeyDescriptor {

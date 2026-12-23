@@ -1,0 +1,243 @@
+/* Language */
+"language.system" = "跟随系统";
+
+/* Menu Bar */
+"menu.capture" = "截取屏幕 (%@)";
+"menu.long_capture" = "滚动长截图 (%@)";
+"menu.pin_clipboard" = "贴图剪贴板图片";
+"menu.history" = "截图历史…";
+"menu.history_count" = "截图历史 (%d)…";
+"menu.restore_click_through" = "恢复鼠标穿透贴图";
+"menu.restore_click_through_count" = "恢复鼠标穿透贴图 (%d)";
+"menu.close_all_pins" = "关闭全部贴图";
+"menu.close_all_pins_count" = "关闭全部贴图 (%d)";
+"menu.preferences" = "偏好设置…";
+"menu.quit" = "退出 WeSnap";
+
+/* Window Titles */
+"window.preferences" = "WeSnap 偏好设置";
+"window.history" = "WeSnap 截图历史";
+
+/* Alerts & Permissions */
+"alert.capture_failed.title" = "截图失败";
+"alert.permission.title" = "需要屏幕录制权限";
+"alert.permission.message" = "WeSnap 需要“屏幕录制”权限才能截取屏幕内容。\n\n请前往“系统设置 → 隐私与安全性 → 录屏与系统录音”中启用 WeSnap，然后重新启动 WeSnap。\n\n如果重新编译后列表中已勾选，请取消勾选后再重新勾选。";
+"alert.permission.open_settings" = "打开系统设置";
+"alert.permission.relaunch" = "重新启动 WeSnap";
+"alert.cancel" = "取消";
+
+/* Errors */
+"error.capture.no_display" = "未找到可用于截图的活动显示器。";
+"error.capture.permission_denied" = "缺少“屏幕录制”权限。请在“系统设置 → 隐私与安全性 → 录屏与系统录音”中启用 WeSnap，然后重新启动 WeSnap。";
+"error.capture.failed" = "截图失败：%@";
+"error.models.dir_not_found" = "未找到 WeSnap CoreML 模型目录，请先运行 scripts/prepare_models.sh。";
+"error.models.model_not_found" = "在 %2$@ 中未找到已编译的 CoreML 模型 %1$@.mlmodelc。";
+"error.models.charset_not_found" = "未在 %@ 找到 OCR 字符集文件。";
+
+/* Preferences */
+"prefs.tab.general" = "通用";
+"prefs.tab.models" = "模型与隐私";
+"prefs.section.startup" = "启动与语言";
+"prefs.launch_at_login" = "登录时自动启动 WeSnap";
+"prefs.launch_at_login.error" = "请将 WeSnap.app 移至“应用程序 (/Applications)”文件夹后再开启开机自启。";
+"prefs.language" = "界面语言";
+"prefs.section.shortcuts" = "全局快捷键";
+"prefs.shortcut.capture" = "截取屏幕";
+"prefs.shortcut.long" = "滚动长截图";
+"prefs.shortcut.conflict.long" = "快捷键 %@ 已被“滚动长截图”占用。";
+"prefs.shortcut.conflict.capture" = "快捷键 %@ 已被“截取屏幕”占用。";
+"prefs.shortcut.hint" = "点击快捷键录入（按 Esc 取消）";
+"prefs.shortcut.reset" = "恢复默认";
+"prefs.shortcut.recording" = "请按下快捷键…";
+"prefs.section.saving" = "保存设置";
+"prefs.saving.default_folder" = "默认保存目录";
+"prefs.saving.reveal" = "显示";
+"prefs.saving.choose" = "选择…";
+"prefs.saving.choose_folder_prompt" = "选择文件夹";
+"prefs.saving.quick_save" = "直接快速保存到目录（跳过保存弹窗）";
+"prefs.saving.format" = "图片格式";
+"prefs.section.privacy" = "自动隐私打码 (PrivacyDetectV8)";
+"prefs.privacy.threshold" = "检测置信度阈值";
+"prefs.privacy.hint" = "阈值越高越不容易误伤普通聊天正文（推荐 0.55）。";
+"prefs.section.permissions" = "系统权限";
+"prefs.permissions.granted" = "已授予屏幕录制权限";
+"prefs.permissions.required" = "需要屏幕录制权限";
+"prefs.permissions.open_settings" = "打开系统设置";
+"prefs.permissions.relaunch" = "重新启动";
+"prefs.permissions.hint" = "请在“系统设置 → 隐私与安全性 → 录屏与系统录音”中启用 WeSnap，然后重新启动应用使权限生效。";
+"prefs.section.models" = "离线 CoreML 模型";
+"prefs.models.not_found" = "未找到模型目录 — 请运行 scripts/prepare_models.sh";
+"prefs.models.refresh" = "刷新状态";
+
+/* CoreML Model Display Names */
+"model.privacy_detect" = "隐私检测（自动打码）";
+"model.text_det" = "OCR 文本检测";
+"model.text_rec" = "OCR 中英文识别";
+"model.paragraph_det" = "OCR 段落排版";
+"model.qbar_det" = "QBar 二维码检测";
+"model.qbar_seg" = "QBar 二维码分割";
+"model.deep_sr" = "QBar 2x 超分辨率";
+
+/* Annotation Tools & Styles */
+"tool.none" = "选择";
+"tool.rectangle" = "矩形";
+"tool.ellipse" = "椭圆";
+"tool.arrow" = "箭头";
+"tool.pen" = "画笔";
+"tool.highlighter" = "荧光笔";
+"tool.text" = "文字";
+"tool.counter" = "序号";
+"tool.mosaic" = "马赛克";
+"tool.blur" = "高斯模糊";
+"tool.solid_mask" = "纯色遮挡";
+
+"redaction.mosaic" = "马赛克";
+"redaction.blur" = "模糊";
+"redaction.solid" = "纯色";
+
+"privacy.category.avatar" = "头像";
+"privacy.category.nickname" = "昵称";
+"privacy.category.face" = "人脸";
+"privacy.category.code_id" = "码/证件";
+"privacy.category.text" = "文字";
+
+/* Capture Overlay & Floating Toolbar */
+"capture.banner.long" = "滚动长截图 — 拖拽框选或点击窗口开始";
+"capture.text.placeholder" = "输入文字，按回车确认";
+"toolbar.tooltip.auto_privacy" = "自动隐私打码 (M)";
+"toolbar.tooltip.ocr" = "离线中英文 OCR (O)";
+"toolbar.tooltip.qbar" = "QBar 识别二维码与条码";
+"toolbar.tooltip.long_screenshot" = "滚动长截图";
+"toolbar.tooltip.undo" = "撤销 (⌘Z)";
+"toolbar.tooltip.redo" = "重做 (⌘⇧Z)";
+"toolbar.tooltip.pin" = "贴图到桌面 (P)";
+"toolbar.tooltip.save" = "保存图片 (⌘S)";
+"toolbar.tooltip.cancel" = "取消 (Esc)";
+"toolbar.tooltip.copy" = "复制截图 (回车)";
+"toolbar.qr.sr_badge" = "2x 超分";
+"toolbar.qr.copy" = "复制";
+"toolbar.qr.open" = "打开";
+"toolbar.ocr.mode.paragraphs" = "段落";
+"toolbar.ocr.mode.lines" = "逐行";
+"toolbar.ocr.header" = "文字识别 %d/%d";
+"toolbar.ocr.select_all" = "全选";
+"toolbar.ocr.select_none" = "全不选";
+"toolbar.ocr.mask" = "打码";
+"toolbar.ocr.mask_tooltip" = "对已选中的 OCR 文字行一键打码";
+"toolbar.ocr.copy_text" = "复制文字 (⌘C)";
+
+/* Capture Status Messages */
+"status.saved_file" = "已保存 %@";
+"status.ocr.selected_all" = "已全选 %d 行文字";
+"status.ocr.selected_count" = "已选 %d/%d 行文字（按 ⌘C 复制）";
+"status.ocr.copied_lines" = "已复制 %d 行文字到剪贴板";
+"status.ocr.copied_line_preview" = "已复制该行：%@";
+"status.ocr.copied_line" = "已复制该行";
+"status.ocr.running" = "正在离线识别文字…";
+"status.ocr.none" = "未检测到文字";
+"status.ocr.recognized" = "已识别 %d 行文字 — 拖拽框选，按 ⌘C 复制";
+"status.ocr.masked" = "已对 %d 行文字打码";
+"status.privacy.off" = "已关闭自动隐私打码";
+"status.privacy.restored" = "已恢复隐私打码";
+"status.privacy.detecting" = "正在识别头像与昵称…";
+"status.privacy.masked" = "已遮挡 %d 处隐私区域（点击虚线框可单独切换）";
+"status.privacy.none" = "未检测到头像或昵称（共检测 %d 处）";
+"status.qr.scanning" = "正在识别二维码/条码…";
+"status.qr.none" = "未发现二维码或条码";
+"status.qr.found" = "已识别 %d 个二维码/条码";
+"status.qr.copied" = "已复制二维码内容";
+
+/* History Window */
+"history.filter.all" = "全部";
+"history.filter.screenshot" = "截图";
+"history.filter.long" = "长截图";
+"history.count" = "共 %d 项";
+"history.folder" = "文件夹";
+"history.clear_all" = "清空全部";
+"history.empty.title" = "暂无截图历史";
+"history.empty.subtitle" = "复制、保存和贴图的截图会自动记录在这里。";
+"history.badge.long" = "长图";
+"history.card.copy" = "复制";
+"history.card.tooltip.pin" = "贴图到桌面";
+"history.card.tooltip.ocr" = "离线识别并复制文字";
+"history.card.tooltip.save" = "保存";
+"history.card.tooltip.delete" = "删除";
+"history.toast.copied" = "已复制到剪贴板";
+"history.toast.saved" = "已保存 %@";
+"history.toast.ocr_running" = "正在离线识别文字…";
+"history.toast.ocr_none" = "未检测到文字";
+"history.toast.ocr_copied" = "已复制 %d 行识别文字";
+"history.toast.cleared" = "已清空截图历史";
+
+/* Long Screenshot */
+"long.status.auto_scrolling" = "自动滚动中…";
+"long.status.scroll_slowly" = "请缓慢滚动";
+"long.status.paused" = "已暂停";
+"long.stats" = "%dpx · %d帧";
+"long.capturing_first" = "正在捕获首帧…";
+"long.button.stop_auto" = "停止自动";
+"long.button.auto_scroll" = "自动滚动";
+"long.button.undo" = "撤销";
+"long.button.hide_trim" = "隐藏裁剪";
+"long.button.trim" = "裁剪";
+"long.trim.top" = "顶部 -%dpx";
+"long.trim.bottom" = "底部 -%dpx";
+"long.button.pause" = "暂停";
+"long.button.resume" = "继续";
+"long.button.pin" = "贴图";
+"long.button.save" = "保存";
+"long.button.copy" = "复制";
+"long.warn.too_fast" = "滚动过快，请放慢速度以保持对齐";
+"long.warn.reached_bottom" = "已滚动到底部 — 自动滚动已停止";
+"long.warn.max_height" = "已达到最大拼接高度 (%dpx)";
+"long.warn.undid_step" = "已撤销上一步拼接（已暂停）";
+"long.warn.accessibility_needed" = "自动滚动需要“辅助功能”权限";
+
+/* Pin Window */
+"pin.tooltip.privacy" = "自动隐私打码 (M)";
+"pin.tooltip.ocr" = "离线文字识别 (O)";
+"pin.tooltip.copy" = "复制图片 (⌘C)";
+"pin.tooltip.close" = "关闭贴图 (Esc)";
+"pin.menu.copy" = "复制图片 (⌘C)";
+"pin.menu.save" = "保存图片… (⌘S)";
+"pin.menu.privacy" = "自动隐私打码";
+"pin.menu.privacy.toggle" = "开启/关闭 (M)";
+"pin.menu.privacy.mosaic" = "马赛克样式";
+"pin.menu.privacy.blur" = "高斯模糊样式";
+"pin.menu.privacy.solid" = "纯色遮挡样式";
+"pin.menu.ocr" = "切换离线 OCR 浮层 (O)";
+"pin.menu.qr" = "识别并复制二维码/条码 (Q)";
+"pin.menu.rotate" = "顺时针旋转 90° (R)";
+"pin.menu.flip" = "水平翻转 (H)";
+"pin.menu.always_on_top" = "始终置顶 (T)";
+"pin.menu.ghost" = "鼠标穿透模式";
+"pin.menu.reset" = "重置缩放与透明度 (0)";
+"pin.menu.close" = "关闭贴图 (Esc)";
+"pin.toast.click_through_on" = "已开启鼠标穿透（可在菜单栏恢复）";
+"pin.toast.click_through_off" = "已关闭鼠标穿透";
+"pin.toast.pinned_top" = "已置顶显示";
+"pin.toast.normal_level" = "已恢复普通窗口层级";
+"pin.toast.opacity" = "不透明度 %d%%";
+"pin.toast.rotated" = "已旋转 %d°";
+"pin.toast.flipped" = "已水平翻转";
+"pin.toast.unflipped" = "已取消翻转";
+"pin.toast.reset" = "已重置为 100%";
+"pin.toast.copied_image" = "已复制图片";
+"pin.toast.saved" = "已保存 %@";
+"pin.toast.privacy_style" = "打码样式：%@";
+"pin.toast.privacy_off" = "已关闭自动隐私打码";
+"pin.toast.privacy_detecting" = "正在检测隐私区域…";
+"pin.toast.privacy_unavailable" = "隐私检测模型不可用";
+"pin.toast.privacy_masked" = "已遮挡 %d 处隐私区域";
+"pin.toast.privacy_none" = "未发现头像或昵称";
+"pin.toast.ocr_off" = "已关闭 OCR 浮层";
+"pin.toast.ocr_running" = "正在离线识别文字…";
+"pin.toast.ocr_unavailable" = "OCR 模型不可用";
+"pin.toast.ocr_none" = "未检测到文字";
+"pin.toast.ocr_copied" = "已复制 %d 行文字（点击任意行可单独复制）";
+"pin.toast.ocr_copied_all" = "已复制全部识别文字";
+"pin.toast.qr_scanning" = "正在识别二维码…";
+"pin.toast.qr_unavailable" = "QBar 模型不可用";
+"pin.toast.qr_none" = "未发现二维码或条码";
+"pin.toast.qr_copied" = "已复制二维码：%@";
+"pin.toast.copied_text" = "已复制：%@";

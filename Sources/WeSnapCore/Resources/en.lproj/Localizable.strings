@@ -1,0 +1,243 @@
+/* Language */
+"language.system" = "Follow System";
+
+/* Menu Bar */
+"menu.capture" = "Capture Screenshot (%@)";
+"menu.long_capture" = "Scrolling Long Screenshot (%@)";
+"menu.pin_clipboard" = "Pin Clipboard Image";
+"menu.history" = "Capture History…";
+"menu.history_count" = "Capture History (%d)…";
+"menu.restore_click_through" = "Restore Click-Through Pins";
+"menu.restore_click_through_count" = "Restore Click-Through Pins (%d)";
+"menu.close_all_pins" = "Close All Pins";
+"menu.close_all_pins_count" = "Close All Pins (%d)";
+"menu.preferences" = "Preferences…";
+"menu.quit" = "Quit WeSnap";
+
+/* Window Titles */
+"window.preferences" = "WeSnap Preferences";
+"window.history" = "WeSnap Capture History";
+
+/* Alerts & Permissions */
+"alert.capture_failed.title" = "Screen Capture Failed";
+"alert.permission.title" = "Screen Recording Permission Required";
+"alert.permission.message" = "WeSnap needs Screen Recording permission to capture your screen.\n\nEnable WeSnap in System Settings → Privacy & Security → Screen & System Audio Recording, then relaunch WeSnap.\n\nIf WeSnap is already enabled after a rebuild, toggle it off and on again.";
+"alert.permission.open_settings" = "Open System Settings";
+"alert.permission.relaunch" = "Relaunch WeSnap";
+"alert.cancel" = "Cancel";
+
+/* Errors */
+"error.capture.no_display" = "No active display found for capture.";
+"error.capture.permission_denied" = "Screen Recording permission is required. Enable WeSnap in System Settings → Privacy & Security → Screen & System Audio Recording, then relaunch WeSnap.";
+"error.capture.failed" = "Screen capture failed: %@";
+"error.models.dir_not_found" = "WeSnap CoreML models directory not found. Run scripts/prepare_models.sh first.";
+"error.models.model_not_found" = "Compiled CoreML model %@.mlmodelc not found in %@.";
+"error.models.charset_not_found" = "OCR charset file not found at %@.";
+
+/* Preferences */
+"prefs.tab.general" = "General";
+"prefs.tab.models" = "Models & Privacy";
+"prefs.section.startup" = "Startup & Language";
+"prefs.launch_at_login" = "Launch WeSnap at Login";
+"prefs.launch_at_login.error" = "Move WeSnap.app into /Applications to enable Launch at Login.";
+"prefs.language" = "Language";
+"prefs.section.shortcuts" = "Global Shortcuts";
+"prefs.shortcut.capture" = "Capture Screenshot";
+"prefs.shortcut.long" = "Scrolling Long Screenshot";
+"prefs.shortcut.conflict.long" = "Shortcut %@ is already used by Long Screenshot.";
+"prefs.shortcut.conflict.capture" = "Shortcut %@ is already used by Capture Screenshot.";
+"prefs.shortcut.hint" = "Click a shortcut to record (Esc cancels)";
+"prefs.shortcut.reset" = "Reset Defaults";
+"prefs.shortcut.recording" = "Press shortcut…";
+"prefs.section.saving" = "Saving";
+"prefs.saving.default_folder" = "Default Folder";
+"prefs.saving.reveal" = "Reveal";
+"prefs.saving.choose" = "Choose…";
+"prefs.saving.choose_folder_prompt" = "Choose Folder";
+"prefs.saving.quick_save" = "Quick Save directly to folder (skip Save dialog)";
+"prefs.saving.format" = "Image Format";
+"prefs.section.privacy" = "Auto Privacy Redaction (PrivacyDetectV8)";
+"prefs.privacy.threshold" = "Detection Confidence Threshold";
+"prefs.privacy.hint" = "Higher values reduce false hits on regular message text (recommended: 0.55).";
+"prefs.section.permissions" = "Permissions";
+"prefs.permissions.granted" = "Screen Recording granted";
+"prefs.permissions.required" = "Screen Recording permission required";
+"prefs.permissions.open_settings" = "Open Settings";
+"prefs.permissions.relaunch" = "Relaunch";
+"prefs.permissions.hint" = "Enable WeSnap in System Settings → Privacy & Security → Screen & System Audio Recording, then relaunch WeSnap.";
+"prefs.section.models" = "Offline CoreML Models";
+"prefs.models.not_found" = "Models directory not found — run scripts/prepare_models.sh";
+"prefs.models.refresh" = "Refresh Status";
+
+/* CoreML Model Display Names */
+"model.privacy_detect" = "Privacy Detect (Auto Mosaic)";
+"model.text_det" = "OCR Text Detection";
+"model.text_rec" = "OCR Chinese Recognition";
+"model.paragraph_det" = "OCR Paragraph Layout";
+"model.qbar_det" = "QBar QR Detection";
+"model.qbar_seg" = "QBar QR Segmentation";
+"model.deep_sr" = "QBar 2x Super-Resolution";
+
+/* Annotation Tools & Styles */
+"tool.none" = "Select";
+"tool.rectangle" = "Rectangle";
+"tool.ellipse" = "Ellipse";
+"tool.arrow" = "Arrow";
+"tool.pen" = "Pen";
+"tool.highlighter" = "Highlighter";
+"tool.text" = "Text";
+"tool.counter" = "Number";
+"tool.mosaic" = "Mosaic";
+"tool.blur" = "Blur";
+"tool.solid_mask" = "Solid Mask";
+
+"redaction.mosaic" = "Mosaic";
+"redaction.blur" = "Blur";
+"redaction.solid" = "Solid";
+
+"privacy.category.avatar" = "Avatar";
+"privacy.category.nickname" = "Nickname";
+"privacy.category.face" = "Face";
+"privacy.category.code_id" = "Code/ID";
+"privacy.category.text" = "Text";
+
+/* Capture Overlay & Floating Toolbar */
+"capture.banner.long" = "Scrolling Long Screenshot — drag or click a window to start";
+"capture.text.placeholder" = "Type text, press Enter";
+"toolbar.tooltip.auto_privacy" = "Auto Privacy Mosaic (M)";
+"toolbar.tooltip.ocr" = "Offline Chinese/English OCR (O)";
+"toolbar.tooltip.qbar" = "QBar QR & Barcode Scan";
+"toolbar.tooltip.long_screenshot" = "Scrolling Long Screenshot";
+"toolbar.tooltip.undo" = "Undo (⌘Z)";
+"toolbar.tooltip.redo" = "Redo (⌘⇧Z)";
+"toolbar.tooltip.pin" = "Pin to Desktop (P)";
+"toolbar.tooltip.save" = "Save Image (⌘S)";
+"toolbar.tooltip.cancel" = "Cancel (Esc)";
+"toolbar.tooltip.copy" = "Copy Screenshot (Enter)";
+"toolbar.qr.sr_badge" = "2x SR";
+"toolbar.qr.copy" = "Copy";
+"toolbar.qr.open" = "Open";
+"toolbar.ocr.mode.paragraphs" = "Paragraphs";
+"toolbar.ocr.mode.lines" = "Lines";
+"toolbar.ocr.header" = "OCR %d/%d";
+"toolbar.ocr.select_all" = "All";
+"toolbar.ocr.select_none" = "None";
+"toolbar.ocr.mask" = "Mask";
+"toolbar.ocr.mask_tooltip" = "Apply mosaic/blur/solid mask to selected OCR text lines";
+"toolbar.ocr.copy_text" = "Copy Text (⌘C)";
+
+/* Capture Status Messages */
+"status.saved_file" = "Saved %@";
+"status.ocr.selected_all" = "Selected all %d OCR lines";
+"status.ocr.selected_count" = "Selected %d/%d OCR lines (⌘C to copy)";
+"status.ocr.copied_lines" = "Copied %d OCR line(s) to clipboard";
+"status.ocr.copied_line_preview" = "Copied line: %@";
+"status.ocr.copied_line" = "Copied line";
+"status.ocr.running" = "Running offline OCR…";
+"status.ocr.none" = "No text detected";
+"status.ocr.recognized" = "Recognized %d lines — drag to select, ⌘C to copy text";
+"status.ocr.masked" = "Masked %d OCR text line(s)";
+"status.privacy.off" = "Auto privacy off";
+"status.privacy.restored" = "Privacy masks restored";
+"status.privacy.detecting" = "Detecting avatars & nicknames…";
+"status.privacy.masked" = "Masked %d privacy areas (click any box to toggle)";
+"status.privacy.none" = "No avatars/nicknames detected (detected %d total)";
+"status.qr.scanning" = "Scanning QR / barcodes…";
+"status.qr.none" = "No QR / barcode found";
+"status.qr.found" = "Found %d code(s)";
+"status.qr.copied" = "Copied QR content";
+
+/* History Window */
+"history.filter.all" = "All";
+"history.filter.screenshot" = "Screenshot";
+"history.filter.long" = "Long";
+"history.count" = "%d item(s)";
+"history.folder" = "Folder";
+"history.clear_all" = "Clear All";
+"history.empty.title" = "No screenshots in history yet";
+"history.empty.subtitle" = "Copied, saved, and pinned screenshots appear here automatically.";
+"history.badge.long" = "LONG";
+"history.card.copy" = "Copy";
+"history.card.tooltip.pin" = "Pin to Desktop";
+"history.card.tooltip.ocr" = "Copy Offline OCR Text";
+"history.card.tooltip.save" = "Save";
+"history.card.tooltip.delete" = "Delete";
+"history.toast.copied" = "Copied to clipboard";
+"history.toast.saved" = "Saved %@";
+"history.toast.ocr_running" = "Running offline OCR…";
+"history.toast.ocr_none" = "No text detected";
+"history.toast.ocr_copied" = "Copied %d OCR lines";
+"history.toast.cleared" = "History cleared";
+
+/* Long Screenshot */
+"long.status.auto_scrolling" = "Auto-Scrolling…";
+"long.status.scroll_slowly" = "Scroll Slowly";
+"long.status.paused" = "Paused";
+"long.stats" = "%dpx · %df";
+"long.capturing_first" = "Capturing first frame…";
+"long.button.stop_auto" = "Stop Auto";
+"long.button.auto_scroll" = "Auto Scroll";
+"long.button.undo" = "Undo";
+"long.button.hide_trim" = "Hide Trim";
+"long.button.trim" = "Trim";
+"long.trim.top" = "Top -%dpx";
+"long.trim.bottom" = "End -%dpx";
+"long.button.pause" = "Pause";
+"long.button.resume" = "Resume";
+"long.button.pin" = "Pin";
+"long.button.save" = "Save";
+"long.button.copy" = "Copy";
+"long.warn.too_fast" = "Scroll slightly slower to keep alignment";
+"long.warn.reached_bottom" = "Reached bottom — auto-scroll stopped";
+"long.warn.max_height" = "Reached max height (%dpx)";
+"long.warn.undid_step" = "Undid last scroll step (paused)";
+"long.warn.accessibility_needed" = "Enable Accessibility permission for Auto Scroll";
+
+/* Pin Window */
+"pin.tooltip.privacy" = "Auto Privacy (M)";
+"pin.tooltip.ocr" = "Offline OCR (O)";
+"pin.tooltip.copy" = "Copy Image (⌘C)";
+"pin.tooltip.close" = "Close (Esc)";
+"pin.menu.copy" = "Copy Image (⌘C)";
+"pin.menu.save" = "Save Image… (⌘S)";
+"pin.menu.privacy" = "Auto Privacy Redaction";
+"pin.menu.privacy.toggle" = "Toggle On/Off (M)";
+"pin.menu.privacy.mosaic" = "Mosaic Style";
+"pin.menu.privacy.blur" = "Blur Style";
+"pin.menu.privacy.solid" = "Solid Mask Style";
+"pin.menu.ocr" = "Toggle Offline OCR Overlay (O)";
+"pin.menu.qr" = "Scan & Copy QR / Barcode (Q)";
+"pin.menu.rotate" = "Rotate 90° Clockwise (R)";
+"pin.menu.flip" = "Flip Horizontally (H)";
+"pin.menu.always_on_top" = "Always on Top (T)";
+"pin.menu.ghost" = "Click-Through Ghost Mode";
+"pin.menu.reset" = "Reset Zoom & Opacity (0)";
+"pin.menu.close" = "Close Pin (Esc)";
+"pin.toast.click_through_on" = "Click-through ON (restore from menu bar)";
+"pin.toast.click_through_off" = "Click-through OFF";
+"pin.toast.pinned_top" = "Pinned on top";
+"pin.toast.normal_level" = "Normal window level";
+"pin.toast.opacity" = "Opacity %d%%";
+"pin.toast.rotated" = "Rotated %d°";
+"pin.toast.flipped" = "Flipped horizontally";
+"pin.toast.unflipped" = "Unflipped";
+"pin.toast.reset" = "Reset 100%";
+"pin.toast.copied_image" = "Copied image";
+"pin.toast.saved" = "Saved %@";
+"pin.toast.privacy_style" = "Privacy: %@";
+"pin.toast.privacy_off" = "Auto privacy off";
+"pin.toast.privacy_detecting" = "Detecting privacy areas…";
+"pin.toast.privacy_unavailable" = "Privacy model unavailable";
+"pin.toast.privacy_masked" = "Masked %d privacy areas";
+"pin.toast.privacy_none" = "No avatars/nicknames found";
+"pin.toast.ocr_off" = "OCR overlay off";
+"pin.toast.ocr_running" = "Running offline OCR…";
+"pin.toast.ocr_unavailable" = "OCR model unavailable";
+"pin.toast.ocr_none" = "No text detected";
+"pin.toast.ocr_copied" = "Copied %d OCR lines (click any line)";
+"pin.toast.ocr_copied_all" = "Copied all OCR text";
+"pin.toast.qr_scanning" = "Scanning QR…";
+"pin.toast.qr_unavailable" = "QBar unavailable";
+"pin.toast.qr_none" = "No QR / barcode found";
+"pin.toast.qr_copied" = "Copied QR: %@";
+"pin.toast.copied_text" = "Copied: %@";

@@ -117,7 +117,7 @@ final class CaptureCanvasView: NSView {
                let hit = ocr.lines.first(where: { $0.rect.insetBy(dx: -4, dy: -4).contains(px) }) {
                 ImageUtils.copyTextToPasteboard(hit.text)
                 state.selectedOCRLineIDs = [hit.id]
-                state.statusMessage = "Copied line: \(hit.text.prefix(36))"
+                state.statusMessage = L10n.tr("status.ocr.copied_line_preview", String(hit.text.prefix(36)))
                 needsDisplay = true
                 return
             }
@@ -302,7 +302,7 @@ final class CaptureCanvasView: NSView {
                     } else {
                         state.selectedOCRLineIDs.insert(hit.id)
                     }
-                    state.statusMessage = "Selected \(state.selectedOCRLineIDs.count)/\(ocr.lines.count) OCR lines (⌘C to copy)"
+                    state.statusMessage = L10n.tr("status.ocr.selected_count", state.selectedOCRLineIDs.count, ocr.lines.count)
                 }
             }
             ocrMarqueeRect = nil
@@ -352,7 +352,7 @@ final class CaptureCanvasView: NSView {
 
         // Top mode banner when launched directly in Long Screenshot mode
         if state.autoStartLongScreenshot && !state.isSelectionConfirmed {
-            drawTopGuideBanner("Scrolling Long Screenshot — drag or click a window to start", ctx: ctx)
+            drawTopGuideBanner(L10n.tr("capture.banner.long"), ctx: ctx)
         }
 
         // 3. Rendered selection preview
@@ -653,7 +653,7 @@ final class CaptureCanvasView: NSView {
         tf.backgroundColor = NSColor.black.withAlphaComponent(0.45)
         tf.isBordered = true
         tf.focusRingType = .none
-        tf.placeholderString = "Type text, press Enter"
+        tf.placeholderString = L10n.tr("capture.text.placeholder")
         tf.target = self
         tf.action = #selector(inlineTextSubmitted)
         addSubview(tf)

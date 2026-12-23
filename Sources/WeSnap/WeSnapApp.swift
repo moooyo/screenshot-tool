@@ -20,18 +20,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: NSMenu?
     private var captureMenuItem: NSMenuItem?
     private var longCaptureMenuItem: NSMenuItem?
+    private var pinClipboardMenuItem: NSMenuItem?
     private var historyMenuItem: NSMenuItem?
     private var restoreClickThroughItem: NSMenuItem?
     private var closeAllPinsItem: NSMenuItem?
+    private var preferencesMenuItem: NSMenuItem?
+    private var quitMenuItem: NSMenuItem?
     private let hotKeyManager = GlobalHotKeyManager()
     private var hotKeyObserver: NSObjectProtocol?
     private var historyObserver: NSObjectProtocol?
+    private var languageObserver: NSObjectProtocol?
     private var activeOverlay: CaptureOverlayController?
     private var activeLongScreenshot: LongScreenshotController?
     private var pinControllers: [PinWindowController] = []
     private var preferencesWindow: NSWindow?
     private var historyWindow: NSWindow?
     private let historyViewModel = HistoryViewModel()
+    private var isShowingPermissionAlert = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupStatusBar()
@@ -54,8 +59,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.updateHistoryMenuItem()
             }
         }
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: .weSnapLanguageDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshLocalizedTitles()
+            }
+        }
 
-        // Optional CLI flag `--capture` to open capture overlay immediately (handy for automation/testing).
+        // Optional CLI flags for automation and quick launch.
         if CommandLine.arguments.contains("--capture") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
                 self?.startCapture()
@@ -77,53 +91,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             btn.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "WeSnap")
             btn.image?.isTemplate = true
         }
-        let settings = WeSnapSettings.shared
         let menu = NSMenu()
-        let capItem = NSMenuItem(
-            title: "Capture Screenshot (\(settings.captureHotKey.displayString))",
-            action: #selector(menuCapture),
-            keyEquivalent: ""
-        )
+
+        let capItem = NSMenuItem(title: "", action: #selector(menuCapture), keyEquivalent: "")
         capItem.target = self
         menu.addItem(capItem)
         captureMenuItem = capItem
 
-        let longItem = NSMenuItem(
-            title: "Scrolling Long Screenshot (\(settings.longScreenshotHotKey.displayString))",
-            action: #selector(menuLongCapture),
-            keyEquivalent: ""
-        )
+        let longItem = NSMenuItem(title: "", action: #selector(menuLongCapture), keyEquivalent: "")
         longItem.target = self
         menu.addItem(longItem)
         longCaptureMenuItem = longItem
 
-        menu.addItem(withTitle: "Pin Clipboard Image", action: #selector(menuPinClipboard), keyEquivalent: "").target = self
+        let pinClipItem = NSMenuItem(title: "", action: #selector(menuPinClipboard), keyEquivalent: "")
+        pinClipItem.target = self
+        menu.addItem(pinClipItem)
+        pinClipboardMenuItem = pinClipItem
 
-        let histItem = NSMenuItem(title: "Capture History…", action: #selector(menuHistory), keyEquivalent: "")
+        let histItem = NSMenuItem(title: "", action: #selector(menuHistory), keyEquivalent: "")
         histItem.target = self
         menu.addItem(histItem)
         historyMenuItem = histItem
-        updateHistoryMenuItem()
 
-        let restoreGhost = NSMenuItem(title: "Restore Click-Through Pins", action: #selector(menuRestoreClickThrough), keyEquivalent: "")
+        let restoreGhost = NSMenuItem(title: "", action: #selector(menuRestoreClickThrough), keyEquivalent: "")
         restoreGhost.target = self
         restoreGhost.isHidden = true
         menu.addItem(restoreGhost)
         restoreClickThroughItem = restoreGhost
 
-        let closePins = NSMenuItem(title: "Close All Pins", action: #selector(menuCloseAllPins), keyEquivalent: "")
+        let closePins = NSMenuItem(title: "", action: #selector(menuCloseAllPins), keyEquivalent: "")
         closePins.target = self
         closePins.isHidden = true
         menu.addItem(closePins)
         closeAllPinsItem = closePins
 
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Preferences...", action: #selector(menuPreferences), keyEquivalent: ",").target = self
+        let prefsItem = NSMenuItem(title: "", action: #selector(menuPreferences), keyEquivalent: ",")
+        prefsItem.target = self
+        menu.addItem(prefsItem)
+        preferencesMenuItem = prefsItem
+
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit WeSnap", action: #selector(menuQuit), keyEquivalent: "q").target = self
+        let quitItem = NSMenuItem(title: "", action: #selector(menuQuit), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+        quitMenuItem = quitItem
+
         item.menu = menu
         statusMenu = menu
         statusItem = item
+        refreshLocalizedTitles()
+    }
+
+    private func refreshLocalizedTitles() {
+        let settings = WeSnapSettings.shared
+        captureMenuItem?.title = L10n.tr("menu.capture", settings.captureHotKey.displayString)
+        longCaptureMenuItem?.title = L10n.tr("menu.long_capture", settings.longScreenshotHotKey.displayString)
+        pinClipboardMenuItem?.title = L10n.tr("menu.pin_clipboard")
+        preferencesMenuItem?.title = L10n.tr("menu.preferences")
+        quitMenuItem?.title = L10n.tr("menu.quit")
+        updateHistoryMenuItem()
+        updatePinMenuItems()
+        preferencesWindow?.title = L10n.tr("window.preferences")
+        historyWindow?.title = L10n.tr("window.history")
     }
 
     private func registerHotKeys() {
@@ -135,8 +165,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotKeyManager.register(settings.longScreenshotHotKey) { [weak self] in
             self?.startCapture(immediateLongScreenshotHint: true)
         }
-        captureMenuItem?.title = "Capture Screenshot (\(settings.captureHotKey.displayString))"
-        longCaptureMenuItem?.title = "Scrolling Long Screenshot (\(settings.longScreenshotHotKey.displayString))"
+        captureMenuItem?.title = L10n.tr("menu.capture", settings.captureHotKey.displayString)
+        longCaptureMenuItem?.title = L10n.tr("menu.long_capture", settings.longScreenshotHotKey.displayString)
     }
 
     func startCapture(immediateLongScreenshotHint: Bool = false) {
@@ -144,6 +174,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if !ScreenCaptureService.hasScreenRecordingPermission() {
             ScreenCaptureService.requestScreenRecordingPermission()
+            presentScreenRecordingPermissionAlert()
+            return
         }
 
         Task { @MainActor [weak self] in
@@ -168,12 +200,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.activeOverlay = ctrl
                 ctrl.show()
             } catch {
-                let alert = NSAlert()
-                alert.messageText = "Screen Capture Failed"
-                alert.informativeText = error.localizedDescription
-                alert.runModal()
+                if ScreenCaptureService.isPermissionDeniedError(error) {
+                    self.presentScreenRecordingPermissionAlert()
+                } else {
+                    NSApp.activate(ignoringOtherApps: true)
+                    let alert = NSAlert()
+                    alert.alertStyle = .warning
+                    alert.messageText = L10n.tr("alert.capture_failed.title")
+                    alert.informativeText = error.localizedDescription
+                    alert.runModal()
+                }
             }
         }
+    }
+
+    private func presentScreenRecordingPermissionAlert() {
+        guard !isShowingPermissionAlert else { return }
+        isShowingPermissionAlert = true
+        defer { isShowingPermissionAlert = false }
+
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = L10n.tr("alert.permission.title")
+        alert.informativeText = L10n.tr("alert.permission.message")
+        alert.addButton(withTitle: L10n.tr("alert.permission.open_settings"))
+        alert.addButton(withTitle: L10n.tr("alert.permission.relaunch"))
+        alert.addButton(withTitle: L10n.tr("alert.cancel"))
+
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            ScreenCaptureService.openScreenRecordingSettings()
+        case .alertSecondButtonReturn:
+            Self.relaunchApp()
+        default:
+            break
+        }
+    }
+
+    static func relaunchApp() {
+        let bundlePath = Bundle.main.bundleURL.path
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = ["-c", "sleep 0.4; open \"$1\"", "_", bundlePath]
+        try? proc.run()
+        NSApp.terminate(nil)
     }
 
     private func startLongScreenshot(display: CapturedDisplay, rect: CGRect) {
@@ -206,9 +277,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let total = pinControllers.count
         let ghostCount = pinControllers.filter(\.isClickThrough).count
         closeAllPinsItem?.isHidden = (total == 0)
-        closeAllPinsItem?.title = "Close All Pins (\(total))"
+        closeAllPinsItem?.title = total > 0
+            ? L10n.tr("menu.close_all_pins_count", total)
+            : L10n.tr("menu.close_all_pins")
         restoreClickThroughItem?.isHidden = (ghostCount == 0)
-        restoreClickThroughItem?.title = "Restore Click-Through Pins (\(ghostCount))"
+        restoreClickThroughItem?.title = ghostCount > 0
+            ? L10n.tr("menu.restore_click_through_count", ghostCount)
+            : L10n.tr("menu.restore_click_through")
     }
 
     @objc private func menuRestoreClickThrough() {
@@ -226,20 +301,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func openPreferences() {
         if let existing = preferencesWindow {
+            existing.title = L10n.tr("window.preferences")
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
         let win = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 520, height: 675),
+            contentRect: CGRect(x: 0, y: 0, width: 520, height: 700),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
-        win.title = "WeSnap Preferences"
+        win.title = L10n.tr("window.preferences")
         win.center()
         win.isReleasedWhenClosed = false
-        win.contentView = NSHostingView(rootView: PreferencesView())
+        win.contentView = NSHostingView(rootView: PreferencesView(onRelaunch: { Self.relaunchApp() }))
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         preferencesWindow = win
@@ -248,6 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func openHistory() {
         historyViewModel.reload()
         if let existing = historyWindow {
+            existing.title = L10n.tr("window.history")
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -258,7 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        win.title = "WeSnap Capture History"
+        win.title = L10n.tr("window.history")
         win.center()
         win.isReleasedWhenClosed = false
         let root = HistoryWindowView(model: historyViewModel) { [weak self] cg in
@@ -272,7 +349,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateHistoryMenuItem() {
         let count = CaptureHistoryStore.shared.allItems().count
-        historyMenuItem?.title = count > 0 ? "Capture History (\(count))…" : "Capture History…"
+        historyMenuItem?.title = count > 0
+            ? L10n.tr("menu.history_count", count)
+            : L10n.tr("menu.history")
     }
 
     private func pinImageCentered(_ cg: CGImage) {

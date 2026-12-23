@@ -4,10 +4,18 @@ import Observation
 import WeSnapCore
 
 enum HistoryFilter: String, CaseIterable, Identifiable {
-    case all = "All"
-    case screenshot = "Screenshot"
-    case longScreenshot = "Long"
+    case all
+    case screenshot
+    case longScreenshot
     var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return L10n.tr("history.filter.all")
+        case .screenshot: return L10n.tr("history.filter.screenshot")
+        case .longScreenshot: return L10n.tr("history.filter.long")
+        }
+    }
 }
 
 @MainActor
@@ -16,10 +24,12 @@ final class HistoryViewModel {
     var items: [CaptureHistoryItem] = []
     var filter: HistoryFilter = .all
     var toastMessage: String?
+    var languageRevision: Int = 0
 
     private let store = CaptureHistoryStore.shared
     private let ocrEngine = OCREngine()
     private var observer: NSObjectProtocol?
+    private var languageObserver: NSObjectProtocol?
     private var toastTask: Task<Void, Never>?
 
     init() {
@@ -33,10 +43,20 @@ final class HistoryViewModel {
                 self?.reload()
             }
         }
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: .weSnapLanguageDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.languageRevision &+= 1
+            }
+        }
     }
 
     isolated deinit {
         if let obs = observer { NotificationCenter.default.removeObserver(obs) }
+        if let obs = languageObserver { NotificationCenter.default.removeObserver(obs) }
     }
 
     var filteredItems: [CaptureHistoryItem] {
@@ -58,7 +78,7 @@ final class HistoryViewModel {
     func copy(_ item: CaptureHistoryItem) {
         guard let cg = store.loadCGImage(for: item) else { return }
         ImageUtils.copyToPasteboard(cg)
-        flash("Copied to clipboard")
+        flash(L10n.tr("history.toast.copied"))
     }
 
     func save(_ item: CaptureHistoryItem) {
@@ -66,7 +86,7 @@ final class HistoryViewModel {
         let settings = WeSnapSettings.shared
         if settings.autoSaveWithoutDialog {
             if let url = try? settings.quickSave(cg, prefix: "WeSnap") {
-                flash("Saved \(url.lastPathComponent)")
+                flash(L10n.tr("history.toast.saved", url.lastPathComponent))
                 return
             }
         }
@@ -76,22 +96,22 @@ final class HistoryViewModel {
         sp.nameFieldStringValue = settings.suggestedFilename(prefix: "WeSnap")
         if sp.runModal() == .OK, let url = sp.url {
             try? ImageUtils.save(cg, to: url)
-            flash("Saved \(url.lastPathComponent)")
+            flash(L10n.tr("history.toast.saved", url.lastPathComponent))
         }
     }
 
     func runOCR(_ item: CaptureHistoryItem) {
         guard let cg = store.loadCGImage(for: item) else { return }
-        flash("Running offline OCR…")
+        flash(L10n.tr("history.toast.ocr_running"))
         let engine = ocrEngine
         Task.detached(priority: .userInitiated) {
             guard let res = try? engine.recognize(in: cg), !res.fullText.isEmpty else {
-                await MainActor.run { self.flash("No text detected") }
+                await MainActor.run { self.flash(L10n.tr("history.toast.ocr_none")) }
                 return
             }
             await MainActor.run {
                 ImageUtils.copyTextToPasteboard(res.fullText)
-                self.flash("Copied \(res.lines.count) OCR lines")
+                self.flash(L10n.tr("history.toast.ocr_copied", res.lines.count))
             }
         }
     }
@@ -102,7 +122,7 @@ final class HistoryViewModel {
 
     func clearAll() {
         store.clearAll()
-        flash("History cleared")
+        flash(L10n.tr("history.toast.cleared"))
     }
 
     func openHistoryFolder() {
@@ -137,16 +157,16 @@ struct HistoryWindowView: View {
         VStack(spacing: 0) {
             // Top bar
             HStack(spacing: 10) {
-                Picker("Filter", selection: $model.filter) {
+                Picker("", selection: $model.filter) {
                     ForEach(HistoryFilter.allCases) { f in
-                        Text(f.rawValue).tag(f)
+                        Text(f.title).tag(f)
                     }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(width: 220)
 
-                Text("\(model.filteredItems.count) item(s)")
+                Text(L10n.tr("history.count", model.filteredItems.count))
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -159,10 +179,10 @@ struct HistoryWindowView: View {
                         .lineLimit(1)
                 }
 
-                Button("Folder") { model.openHistoryFolder() }
+                Button(L10n.tr("history.folder")) { model.openHistoryFolder() }
                     .controlSize(.small)
 
-                Button("Clear All") { model.clearAll() }
+                Button(L10n.tr("history.clear_all")) { model.clearAll() }
                     .controlSize(.small)
                     .disabled(model.items.isEmpty)
             }
@@ -176,10 +196,10 @@ struct HistoryWindowView: View {
                     Image(systemName: "photo.on.rectangle.angled")
                         .font(.system(size: 34))
                         .foregroundStyle(.secondary)
-                    Text("No screenshots in history yet")
+                    Text(L10n.tr("history.empty.title"))
                         .font(.headline)
                         .foregroundStyle(.secondary)
-                    Text("Copied, saved, and pinned screenshots appear here automatically.")
+                    Text(L10n.tr("history.empty.subtitle"))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }
@@ -196,6 +216,8 @@ struct HistoryWindowView: View {
             }
         }
         .frame(minWidth: 560, minHeight: 420)
+        .id(model.languageRevision)
+        .environment(\.locale, L10n.currentLocale)
     }
 
     @ViewBuilder
@@ -217,7 +239,7 @@ struct HistoryWindowView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
 
                 if item.kind == .longScreenshot {
-                    Text("LONG")
+                    Text(L10n.tr("history.badge.long"))
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 5)
@@ -240,7 +262,7 @@ struct HistoryWindowView: View {
             }
 
             HStack(spacing: 6) {
-                Button("Copy") { model.copy(item) }
+                Button(L10n.tr("history.card.copy")) { model.copy(item) }
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
                     .tint(Color(red: 0.03, green: 0.76, blue: 0.38))
@@ -253,7 +275,7 @@ struct HistoryWindowView: View {
                     Image(systemName: "pin.fill")
                 }
                 .controlSize(.small)
-                .help("Pin to Desktop")
+                .help(L10n.tr("history.card.tooltip.pin"))
 
                 Button {
                     model.runOCR(item)
@@ -261,7 +283,7 @@ struct HistoryWindowView: View {
                     Image(systemName: "text.viewfinder")
                 }
                 .controlSize(.small)
-                .help("Copy Offline OCR Text")
+                .help(L10n.tr("history.card.tooltip.ocr"))
 
                 Button {
                     model.save(item)
@@ -269,7 +291,7 @@ struct HistoryWindowView: View {
                     Image(systemName: "square.and.arrow.down")
                 }
                 .controlSize(.small)
-                .help("Save")
+                .help(L10n.tr("history.card.tooltip.save"))
 
                 Spacer(minLength: 0)
 
@@ -281,7 +303,7 @@ struct HistoryWindowView: View {
                 .controlSize(.small)
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .help("Delete")
+                .help(L10n.tr("history.card.tooltip.delete"))
             }
         }
         .padding(8)

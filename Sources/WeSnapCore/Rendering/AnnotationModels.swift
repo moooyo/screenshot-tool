@@ -35,17 +35,17 @@ public enum AnnotationTool: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .none: return "Select"
-        case .rectangle: return "Rectangle"
-        case .ellipse: return "Ellipse"
-        case .arrow: return "Arrow"
-        case .pen: return "Pen"
-        case .highlighter: return "Highlighter"
-        case .text: return "Text"
-        case .counter: return "Number"
-        case .mosaic: return "Mosaic"
-        case .blur: return "Blur"
-        case .solidMask: return "Solid Mask"
+        case .none: return L10n.tr("tool.none")
+        case .rectangle: return L10n.tr("tool.rectangle")
+        case .ellipse: return L10n.tr("tool.ellipse")
+        case .arrow: return L10n.tr("tool.arrow")
+        case .pen: return L10n.tr("tool.pen")
+        case .highlighter: return L10n.tr("tool.highlighter")
+        case .text: return L10n.tr("tool.text")
+        case .counter: return L10n.tr("tool.counter")
+        case .mosaic: return L10n.tr("tool.mosaic")
+        case .blur: return L10n.tr("tool.blur")
+        case .solidMask: return L10n.tr("tool.solid_mask")
         }
     }
 
@@ -63,9 +63,9 @@ public enum RedactionStyle: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .mosaic: return "Mosaic"
-        case .blur: return "Blur"
-        case .solid: return "Solid"
+        case .mosaic: return L10n.tr("redaction.mosaic")
+        case .blur: return L10n.tr("redaction.blur")
+        case .solid: return L10n.tr("redaction.solid")
         }
     }
 }

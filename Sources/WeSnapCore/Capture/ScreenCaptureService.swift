@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import AppKit
+import ApplicationServices
 import ScreenCaptureKit
 
 public struct WindowCandidate: Sendable {
@@ -20,14 +21,19 @@ public struct CapturedDisplay: @unchecked Sendable {
     public let windows: [WindowCandidate]
 }
 
-public enum ScreenCaptureError: Error, LocalizedError {
+public enum ScreenCaptureError: Error, LocalizedError, Equatable {
     case noDisplayFound
+    case permissionDenied
     case captureFailed(String)
 
     public var errorDescription: String? {
         switch self {
-        case .noDisplayFound: return "No active display found for capture."
-        case .captureFailed(let msg): return "Screen capture failed: \(msg)"
+        case .noDisplayFound:
+            return L10n.tr("error.capture.no_display")
+        case .permissionDenied:
+            return L10n.tr("error.capture.permission_denied")
+        case .captureFailed(let msg):
+            return L10n.tr("error.capture.failed", msg)
         }
     }
 }
@@ -39,24 +45,81 @@ public enum ScreenCaptureService {
         CGPreflightScreenCaptureAccess()
     }
 
-    /// Prompts for Screen Recording permission if not yet granted.
+    /// Prompts for Screen Recording permission if not yet granted and registers the app in TCC.
     @discardableResult
     public static func requestScreenRecordingPermission() -> Bool {
         CGRequestScreenCaptureAccess()
     }
 
-    /// Captures the display containing the current mouse cursor (or primary display).
-    public static func captureActiveDisplay(excludingOwnPID: Bool = true) async throws -> CapturedDisplay {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let mouseLoc = NSEvent.mouseLocation
+    /// Opens macOS System Settings directly to Privacy & Security → Screen & System Audio Recording.
+    @MainActor
+    public static func openScreenRecordingSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
 
-        let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) }) ?? NSScreen.main ?? NSScreen.screens.first
+    /// Checks whether Accessibility permission is granted (used for synthetic Auto-Scroll events).
+    public static func hasAccessibilityPermission() -> Bool {
+        AXIsProcessTrusted()
+    }
+
+    /// Opens macOS System Settings directly to Privacy & Security → Accessibility.
+    @MainActor
+    public static func openAccessibilitySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Returns `true` when `error` represents a Screen Recording / ScreenCaptureKit TCC denial.
+    public static func isPermissionDeniedError(_ error: Error) -> Bool {
+        if let captureError = error as? ScreenCaptureError, captureError == .permissionDenied {
+            return true
+        }
+        let nsError = error as NSError
+        return nsError.domain == SCStreamErrorDomain && nsError.code == SCStreamError.userDeclined.rawValue
+    }
+
+    private struct ActiveScreenSnapshot: Sendable {
+        let displayID: CGDirectDisplayID
+        let frame: CGRect
+        let scaleFactor: CGFloat
+    }
+
+    @MainActor
+    private static func activeScreenSnapshot() -> ActiveScreenSnapshot? {
+        let mouseLoc = NSEvent.mouseLocation
+        let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
         guard let screen = targetScreen,
               let screenNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return nil
+        }
+        return ActiveScreenSnapshot(
+            displayID: CGDirectDisplayID(screenNumber.uint32Value),
+            frame: screen.frame,
+            scaleFactor: screen.backingScaleFactor
+        )
+    }
+
+    /// Captures the display containing the current mouse cursor (or primary display).
+    public static func captureActiveDisplay(excludingOwnPID: Bool = true) async throws -> CapturedDisplay {
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        } catch {
+            if isPermissionDeniedError(error) {
+                throw ScreenCaptureError.permissionDenied
+            }
+            throw error
+        }
+
+        guard let screenSnap = await activeScreenSnapshot() else {
             throw ScreenCaptureError.noDisplayFound
         }
-        let displayID = CGDirectDisplayID(screenNumber.uint32Value)
-        guard let scDisplay = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else {
+        guard let scDisplay = content.displays.first(where: { $0.displayID == screenSnap.displayID }) ?? content.displays.first else {
             throw ScreenCaptureError.noDisplayFound
         }
 
@@ -64,7 +127,7 @@ public enum ScreenCaptureService {
         let excludedApps = excludingOwnPID ? content.applications.filter { $0.processID == ownPID } : []
         let filter = SCContentFilter(display: scDisplay, excludingApplications: excludedApps, exceptingWindows: [])
 
-        let scale = screen.backingScaleFactor
+        let scale = screenSnap.scaleFactor
         let config = SCStreamConfiguration()
         config.width = Int(CGFloat(scDisplay.width) * scale)
         config.height = Int(CGFloat(scDisplay.height) * scale)
@@ -72,13 +135,21 @@ public enum ScreenCaptureService {
         config.capturesAudio = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
 
-        let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let cgImage: CGImage
+        do {
+            cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        } catch {
+            if isPermissionDeniedError(error) {
+                throw ScreenCaptureError.permissionDenied
+            }
+            throw error
+        }
         let displayBounds = CGDisplayBounds(scDisplay.displayID)
         let windows = enumerateVisibleWindows(on: displayBounds, excludingPID: excludingOwnPID ? ownPID : nil)
 
         return CapturedDisplay(
             displayID: scDisplay.displayID,
-            screenFrame: screen.frame,
+            screenFrame: screenSnap.frame,
             displayBounds: displayBounds,
             scaleFactor: scale,
             image: cgImage,

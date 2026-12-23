@@ -4,6 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 CONFIG="${1:-release}"
+SIGN_IDENTITY="${SIGN_IDENTITY:-auto}"
 APP_NAME="WeSnap"
 OUT_APP="$REPO_ROOT/dist/$APP_NAME.app"
 
@@ -21,6 +22,26 @@ if [[ -d "$REPO_ROOT/Resources/Models" ]]; then
   cp -R "$REPO_ROOT/Resources/Models/"* "$OUT_APP/Contents/Resources/Models/" 2>/dev/null || true
 fi
 
+# Copy SwiftPM resource bundles so `Bundle.module` also resolves cleanly inside the packaged .app.
+for res_bundle in "$BIN_DIR"/*.bundle; do
+  if [[ -d "$res_bundle" ]]; then
+    cp -R "$res_bundle" "$OUT_APP/Contents/Resources/"
+  fi
+done
+
+# Bundle English & Simplified Chinese localization files into standard macOS .lproj directories.
+for lang in en zh-Hans; do
+  mkdir -p "$OUT_APP/Contents/Resources/${lang}.lproj"
+  if [[ -f "$REPO_ROOT/Sources/WeSnapCore/Resources/${lang}.lproj/Localizable.strings" ]]; then
+    cp "$REPO_ROOT/Sources/WeSnapCore/Resources/${lang}.lproj/Localizable.strings" \
+       "$OUT_APP/Contents/Resources/${lang}.lproj/Localizable.strings"
+  fi
+  if [[ -f "$REPO_ROOT/Resources/Localization/${lang}.lproj/InfoPlist.strings" ]]; then
+    cp "$REPO_ROOT/Resources/Localization/${lang}.lproj/InfoPlist.strings" \
+       "$OUT_APP/Contents/Resources/${lang}.lproj/InfoPlist.strings"
+  fi
+done
+
 cat > "$OUT_APP/Contents/Info.plist" << 'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -28,6 +49,11 @@ cat > "$OUT_APP/Contents/Info.plist" << 'PLIST'
 <dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>zh-Hans</string>
+    </array>
     <key>CFBundleExecutable</key>
     <string>WeSnap</string>
     <key>CFBundleIdentifier</key>
@@ -54,6 +80,19 @@ cat > "$OUT_APP/Contents/Info.plist" << 'PLIST'
 </plist>
 PLIST
 
-echo "[3/3] Ad-hoc codesigning $OUT_APP..."
-codesign --force --deep --sign - "$OUT_APP"
+# Prefer a real local signing identity so macOS TCC Screen Recording permissions survive rebuilds.
+if [[ "$SIGN_IDENTITY" == "auto" ]]; then
+  RESOLVED_IDENTITY="$(
+    security find-identity -v -p codesigning 2>/dev/null \
+      | awk -F'"' '/Developer ID Application:|Apple Development:/ {print $2; exit}'
+  )"
+  if [[ -n "$RESOLVED_IDENTITY" ]]; then
+    SIGN_IDENTITY="$RESOLVED_IDENTITY"
+  else
+    SIGN_IDENTITY="-"
+  fi
+fi
+
+echo "[3/3] Codesigning $OUT_APP with identity: $SIGN_IDENTITY..."
+codesign --force --deep --sign "$SIGN_IDENTITY" "$OUT_APP"
 echo "Built $OUT_APP ($(du -sh "$OUT_APP" | awk '{print $1}'))"

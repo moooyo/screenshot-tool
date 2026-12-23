@@ -11,11 +11,11 @@ public enum PrivacyCategory: Int, CaseIterable, Sendable {
 
     public var label: String {
         switch self {
-        case .avatar: return "Avatar"
-        case .nickname: return "Nickname"
-        case .qrOrCode: return "Face"
-        case .sensitiveId: return "Code/ID"
-        case .chatText: return "Text"
+        case .avatar: return L10n.tr("privacy.category.avatar")
+        case .nickname: return L10n.tr("privacy.category.nickname")
+        case .qrOrCode: return L10n.tr("privacy.category.face")
+        case .sensitiveId: return L10n.tr("privacy.category.code_id")
+        case .chatText: return L10n.tr("privacy.category.text")
         }
     }
 }

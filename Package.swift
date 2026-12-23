@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "WeSnap",
+    defaultLocalization: "en",
     platforms: [
         .macOS(.v15)
     ],
@@ -14,6 +15,9 @@ let package = Package(
         .target(
             name: "WeSnapCore",
             path: "Sources/WeSnapCore",
+            resources: [
+                .process("Resources"),
+            ],
             linkerSettings: [
                 .linkedFramework("CoreML"),
                 .linkedFramework("CoreImage"),

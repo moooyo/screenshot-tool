@@ -162,7 +162,7 @@ final class LongScreenshotController {
 
         case .scrollTooFast:
             consecutiveIdleAutoScrollTicks = 0
-            state.warningBanner = "Scroll slightly slower to keep alignment"
+            state.warningBanner = L10n.tr("long.warn.too_fast")
             setBorderColor(warning: true)
 
         case .noChange:
@@ -171,7 +171,7 @@ final class LongScreenshotController {
                 if consecutiveIdleAutoScrollTicks >= 6 {
                     state.autoScrollEnabled = false
                     state.isCapturing = false
-                    state.warningBanner = "Reached bottom — auto-scroll stopped"
+                    state.warningBanner = L10n.tr("long.warn.reached_bottom")
                     setBorderColor(warning: true)
                 }
             }
@@ -179,7 +179,7 @@ final class LongScreenshotController {
         case .maxHeightReached:
             state.autoScrollEnabled = false
             state.isCapturing = false
-            state.warningBanner = "Reached max height (\(stitcher.maxHeight)px)"
+            state.warningBanner = L10n.tr("long.warn.max_height", stitcher.maxHeight)
             setBorderColor(warning: true)
 
         case .invalidFrame:
@@ -203,6 +203,12 @@ final class LongScreenshotController {
     }
 
     private func toggleAutoScroll() {
+        if !state.autoScrollEnabled && !ScreenCaptureService.hasAccessibilityPermission() {
+            state.warningBanner = L10n.tr("long.warn.accessibility_needed")
+            setBorderColor(warning: true)
+            ScreenCaptureService.openAccessibilitySettings()
+            return
+        }
         state.autoScrollEnabled.toggle()
         consecutiveIdleAutoScrollTicks = 0
         if state.autoScrollEnabled {
@@ -223,7 +229,7 @@ final class LongScreenshotController {
             state.canUndo = stitcher.canUndo
             state.trimTopPx = min(state.trimTopPx, Double(max(0, stitcher.height / 2)))
             state.trimBottomPx = min(state.trimBottomPx, Double(max(0, stitcher.height / 2)))
-            state.warningBanner = "Undid last scroll step (paused)"
+            state.warningBanner = L10n.tr("long.warn.undid_step")
             refreshPreviewImage()
         }
     }
@@ -349,10 +355,12 @@ private struct LongScreenshotPreviewView: View {
                 Circle()
                     .fill(state.warningBanner != nil ? Color.orange : (state.isCapturing ? Color.green : Color.secondary))
                     .frame(width: 8, height: 8)
-                Text(state.autoScrollEnabled ? "Auto-Scrolling..." : (state.isCapturing ? "Scroll Slowly" : "Paused"))
+                Text(state.autoScrollEnabled
+                     ? L10n.tr("long.status.auto_scrolling")
+                     : (state.isCapturing ? L10n.tr("long.status.scroll_slowly") : L10n.tr("long.status.paused")))
                     .font(.caption.bold())
                 Spacer()
-                Text("\(state.effectiveHeight)px · \(state.frameCount)f")
+                Text(L10n.tr("long.stats", state.effectiveHeight, state.frameCount))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -376,7 +384,7 @@ private struct LongScreenshotPreviewView: View {
                             .frame(maxWidth: .infinity)
                             .id("bottom")
                     } else {
-                        Text("Capturing first frame...")
+                        Text(L10n.tr("long.capturing_first"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .frame(height: 180)
@@ -390,14 +398,14 @@ private struct LongScreenshotPreviewView: View {
 
             // Secondary row: Auto-Scroll, Undo Last, Trim toggle
             HStack(spacing: 6) {
-                Button(state.autoScrollEnabled ? "Stop Auto" : "Auto Scroll", action: onToggleAutoScroll)
+                Button(L10n.tr(state.autoScrollEnabled ? "long.button.stop_auto" : "long.button.auto_scroll"), action: onToggleAutoScroll)
                     .controlSize(.small)
                     .tint(state.autoScrollEnabled ? .orange : .blue)
-                Button("Undo", action: onUndo)
+                Button(L10n.tr("long.button.undo"), action: onUndo)
                     .controlSize(.small)
                     .disabled(!state.canUndo)
                 Spacer()
-                Button(state.showTrimControls ? "Hide Trim" : "Trim") {
+                Button(L10n.tr(state.showTrimControls ? "long.button.hide_trim" : "long.button.trim")) {
                     state.showTrimControls.toggle()
                 }
                 .controlSize(.small)
@@ -408,16 +416,16 @@ private struct LongScreenshotPreviewView: View {
                 let maxTrim = Double(max(16, state.totalHeight / 2 - 16))
                 VStack(spacing: 4) {
                     HStack {
-                        Text("Top -\(Int(state.trimTopPx))px")
+                        Text(L10n.tr("long.trim.top", Int(state.trimTopPx)))
                             .font(.caption2.monospacedDigit())
-                            .frame(width: 68, alignment: .leading)
+                            .frame(width: 72, alignment: .leading)
                         Slider(value: $state.trimTopPx, in: 0...maxTrim, step: 4)
                             .onChange(of: state.trimTopPx) { _, _ in onTrimChanged() }
                     }
                     HStack {
-                        Text("End -\(Int(state.trimBottomPx))px")
+                        Text(L10n.tr("long.trim.bottom", Int(state.trimBottomPx)))
                             .font(.caption2.monospacedDigit())
-                            .frame(width: 68, alignment: .leading)
+                            .frame(width: 72, alignment: .leading)
                         Slider(value: $state.trimBottomPx, in: 0...maxTrim, step: 4)
                             .onChange(of: state.trimBottomPx) { _, _ in onTrimChanged() }
                     }
@@ -428,12 +436,12 @@ private struct LongScreenshotPreviewView: View {
 
             // Primary action row
             HStack(spacing: 6) {
-                Button(state.isCapturing ? "Pause" : "Resume", action: onTogglePause)
+                Button(L10n.tr(state.isCapturing ? "long.button.pause" : "long.button.resume"), action: onTogglePause)
                     .controlSize(.small)
                     .help("Space")
-                Button("Pin", action: onPin)
+                Button(L10n.tr("long.button.pin"), action: onPin)
                     .controlSize(.small)
-                Button("Save", action: onSave)
+                Button(L10n.tr("long.button.save"), action: onSave)
                     .controlSize(.small)
                 Spacer(minLength: 0)
                 Button(action: onCancel) {
@@ -441,7 +449,7 @@ private struct LongScreenshotPreviewView: View {
                 }
                 .controlSize(.small)
                 .help("Esc")
-                Button("Copy", action: onCopy)
+                Button(L10n.tr("long.button.copy"), action: onCopy)
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
                     .tint(Color(red: 0.03, green: 0.76, blue: 0.38))
@@ -451,5 +459,6 @@ private struct LongScreenshotPreviewView: View {
         .padding(10)
         .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.18), lineWidth: 1))
+        .environment(\.locale, L10n.currentLocale)
     }
 }

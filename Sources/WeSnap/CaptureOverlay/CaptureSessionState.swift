@@ -4,9 +4,16 @@ import Observation
 import WeSnapCore
 
 enum OCRViewMode: String, CaseIterable, Identifiable {
-    case paragraphs = "Paragraphs"
-    case lines = "Lines"
+    case paragraphs
+    case lines
     var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .paragraphs: return L10n.tr("toolbar.ocr.mode.paragraphs")
+        case .lines: return L10n.tr("toolbar.ocr.mode.lines")
+        }
+    }
 }
 
 @MainActor
@@ -139,18 +146,18 @@ final class CaptureSessionState {
         if privacyActive {
             privacyActive = false
             refreshPreview()
-            statusMessage = "Auto privacy off"
+            statusMessage = L10n.tr("status.privacy.off")
             return
         }
         if !privacyRegions.isEmpty {
             privacyActive = true
             refreshPreview()
-            statusMessage = "Privacy masks restored"
+            statusMessage = L10n.tr("status.privacy.restored")
             return
         }
         guard let raw = rawSelectionImage(), !isRunningPrivacy else { return }
         isRunningPrivacy = true
-        statusMessage = "Detecting avatars & nicknames..."
+        statusMessage = L10n.tr("status.privacy.detecting")
         let threshold = privacyThreshold
         let detector = privacyDetector
         Task.detached(priority: .userInitiated) {
@@ -162,8 +169,8 @@ final class CaptureSessionState {
                     self.isRunningPrivacy = false
                     let enabledCount = regions.filter(\.enabled).count
                     self.statusMessage = enabledCount > 0
-                        ? "Masked \(enabledCount) privacy areas (click any box to toggle)"
-                        : "No avatars/nicknames detected (detected \(regions.count) total)"
+                        ? L10n.tr("status.privacy.masked", enabledCount)
+                        : L10n.tr("status.privacy.none", regions.count)
                     self.refreshPreview()
                 }
             } catch {
@@ -203,7 +210,7 @@ final class CaptureSessionState {
         }
         isRunningOCR = true
         activeTool = .none
-        statusMessage = "Running offline OCR..."
+        statusMessage = L10n.tr("status.ocr.running")
         let engine = ocrEngine
         Task.detached(priority: .userInitiated) {
             do {
@@ -213,8 +220,8 @@ final class CaptureSessionState {
                     self.selectedOCRLineIDs = Set(res.lines.map(\.id))
                     self.isRunningOCR = false
                     self.statusMessage = res.lines.isEmpty
-                        ? "No text detected"
-                        : "Recognized \(res.lines.count) lines — drag to select, ⌘C to copy text"
+                        ? L10n.tr("status.ocr.none")
+                        : L10n.tr("status.ocr.recognized", res.lines.count)
                 }
             } catch {
                 await MainActor.run {
@@ -235,7 +242,7 @@ final class CaptureSessionState {
             }
         }
         selectedOCRLineIDs = next
-        statusMessage = "Selected \(next.count)/\(ocr.lines.count) OCR lines (⌘C to copy)"
+        statusMessage = L10n.tr("status.ocr.selected_count", next.count, ocr.lines.count)
     }
 
     /// Formats currently selected OCR lines preserving paragraph breaks.
@@ -281,13 +288,13 @@ final class CaptureSessionState {
         ocrResult = nil
         selectedOCRLineIDs.removeAll()
         refreshPreview()
-        statusMessage = "Masked \(chosen.count) OCR text line(s)"
+        statusMessage = L10n.tr("status.ocr.masked", chosen.count)
     }
 
     func runQBarScan() {
         guard let raw = rawSelectionImage(), !isRunningQR else { return }
         isRunningQR = true
-        statusMessage = "Scanning QR / barcodes..."
+        statusMessage = L10n.tr("status.qr.scanning")
         let engine = qbarEngine
         Task.detached(priority: .userInitiated) {
             do {
@@ -296,7 +303,9 @@ final class CaptureSessionState {
                     self.qrDetections = hits
                     self.qrChecked = true
                     self.isRunningQR = false
-                    self.statusMessage = hits.isEmpty ? "No QR / barcode found" : "Found \(hits.count) code(s)"
+                    self.statusMessage = hits.isEmpty
+                        ? L10n.tr("status.qr.none")
+                        : L10n.tr("status.qr.found", hits.count)
                 }
             } catch {
                 await MainActor.run {

@@ -27,7 +27,7 @@ struct FloatingToolbarView: View {
 
                 actionIcon(
                     icon: "eye.slash.fill",
-                    tooltip: "Auto Privacy Mosaic (M)",
+                    tooltip: L10n.tr("toolbar.tooltip.auto_privacy"),
                     isActive: state.privacyActive,
                     isLoading: state.isRunningPrivacy,
                     tint: .green
@@ -38,7 +38,7 @@ struct FloatingToolbarView: View {
 
                 actionIcon(
                     icon: "text.viewfinder",
-                    tooltip: "Offline Chinese/English OCR (O)",
+                    tooltip: L10n.tr("toolbar.tooltip.ocr"),
                     isActive: state.ocrResult != nil,
                     isLoading: state.isRunningOCR,
                     tint: .blue
@@ -49,7 +49,7 @@ struct FloatingToolbarView: View {
 
                 actionIcon(
                     icon: "qrcode.viewfinder",
-                    tooltip: "QBar QR & Barcode Scan",
+                    tooltip: L10n.tr("toolbar.tooltip.qbar"),
                     isActive: !state.qrDetections.isEmpty,
                     isLoading: state.isRunningQR,
                     tint: .orange
@@ -60,7 +60,7 @@ struct FloatingToolbarView: View {
 
                 actionIcon(
                     icon: "arrow.up.and.down.text.horizontal",
-                    tooltip: "Scrolling Long Screenshot",
+                    tooltip: L10n.tr("toolbar.tooltip.long_screenshot"),
                     isActive: false,
                     isLoading: false,
                     tint: .purple
@@ -76,7 +76,7 @@ struct FloatingToolbarView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(state.annotations.isEmpty)
-                .help("Undo (⌘Z)")
+                .help(L10n.tr("toolbar.tooltip.undo"))
 
                 Button(action: { state.redo(); onNeedsRedraw() }) {
                     Image(systemName: "arrow.uturn.forward")
@@ -84,7 +84,7 @@ struct FloatingToolbarView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(state.redoStack.isEmpty)
-                .help("Redo (⌘⇧Z)")
+                .help(L10n.tr("toolbar.tooltip.redo"))
 
                 Divider().frame(height: 18).padding(.horizontal, 2)
 
@@ -93,14 +93,14 @@ struct FloatingToolbarView: View {
                         .frame(width: 26, height: 26)
                 }
                 .buttonStyle(.plain)
-                .help("Pin to Desktop (P)")
+                .help(L10n.tr("toolbar.tooltip.pin"))
 
                 Button(action: onSave) {
                     Image(systemName: "square.and.arrow.down")
                         .frame(width: 26, height: 26)
                 }
                 .buttonStyle(.plain)
-                .help("Save PNG (⌘S)")
+                .help(L10n.tr("toolbar.tooltip.save"))
 
                 Button(action: onCancel) {
                     Image(systemName: "xmark")
@@ -108,7 +108,7 @@ struct FloatingToolbarView: View {
                         .frame(width: 26, height: 26)
                 }
                 .buttonStyle(.plain)
-                .help("Cancel (Esc)")
+                .help(L10n.tr("toolbar.tooltip.cancel"))
 
                 Button(action: onCopy) {
                     Image(systemName: "checkmark")
@@ -118,7 +118,7 @@ struct FloatingToolbarView: View {
                         .background(Color(red: 0.03, green: 0.76, blue: 0.38), in: RoundedRectangle(cornerRadius: 6))
                 }
                 .buttonStyle(.plain)
-                .help("Copy Screenshot (Enter)")
+                .help(L10n.tr("toolbar.tooltip.copy"))
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
@@ -169,7 +169,7 @@ struct FloatingToolbarView: View {
 
                     if state.privacyActive {
                         if state.activeTool != .none { Divider().frame(height: 14) }
-                        Picker("Style", selection: $state.privacyStyle) {
+                        Picker("", selection: $state.privacyStyle) {
                             ForEach(RedactionStyle.allCases) { st in
                                 Text(st.title).tag(st)
                             }
@@ -205,20 +205,20 @@ struct FloatingToolbarView: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             if qr.usedSuperResolution {
-                                Text("2x SR")
+                                Text(L10n.tr("toolbar.qr.sr_badge"))
                                     .font(.system(size: 10, weight: .semibold))
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1)
                                     .background(Color.orange.opacity(0.2), in: Capsule())
                             }
                             Spacer(minLength: 4)
-                            Button("Copy") {
+                            Button(L10n.tr("toolbar.qr.copy")) {
                                 ImageUtils.copyTextToPasteboard(qr.payload)
-                                state.statusMessage = "Copied QR content"
+                                state.statusMessage = L10n.tr("status.qr.copied")
                             }
                             .controlSize(.small)
                             if let url = URL(string: qr.payload), url.scheme == "http" || url.scheme == "https" {
-                                Button("Open") {
+                                Button(L10n.tr("toolbar.qr.open")) {
                                     NSWorkspace.shared.open(url)
                                 }
                                 .controlSize(.small)
@@ -236,12 +236,12 @@ struct FloatingToolbarView: View {
             if let ocr = state.ocrResult, !ocr.lines.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
-                        Text("OCR \(state.selectedOCRLineIDs.count)/\(ocr.lines.count)")
+                        Text(L10n.tr("toolbar.ocr.header", state.selectedOCRLineIDs.count, ocr.lines.count))
                             .font(.caption.bold())
 
-                        Picker("Mode", selection: $state.ocrViewMode) {
+                        Picker("", selection: $state.ocrViewMode) {
                             ForEach(OCRViewMode.allCases) { mode in
-                                Text(mode.rawValue).tag(mode)
+                                Text(mode.title).tag(mode)
                             }
                         }
                         .pickerStyle(.segmented)
@@ -250,7 +250,7 @@ struct FloatingToolbarView: View {
 
                         Spacer()
 
-                        Button(state.selectedOCRLineIDs.count == ocr.lines.count ? "None" : "All") {
+                        Button(L10n.tr(state.selectedOCRLineIDs.count == ocr.lines.count ? "toolbar.ocr.select_none" : "toolbar.ocr.select_all")) {
                             if state.selectedOCRLineIDs.count == ocr.lines.count {
                                 state.selectedOCRLineIDs.removeAll()
                             } else {
@@ -260,18 +260,18 @@ struct FloatingToolbarView: View {
                         }
                         .controlSize(.small)
 
-                        Button("Mask") {
+                        Button(L10n.tr("toolbar.ocr.mask")) {
                             state.maskSelectedOCRLines()
                             onNeedsRedraw()
                         }
                         .controlSize(.small)
                         .disabled(state.selectedOCRLineIDs.isEmpty)
-                        .help("Apply mosaic/blur/solid mask to selected OCR text lines")
+                        .help(L10n.tr("toolbar.ocr.mask_tooltip"))
 
-                        Button("Copy Text (⌘C)") {
+                        Button(L10n.tr("toolbar.ocr.copy_text")) {
                             if let txt = state.selectedOCRText() {
                                 ImageUtils.copyTextToPasteboard(txt)
-                                state.statusMessage = "Copied \(state.selectedOCRLineIDs.count) OCR line(s)"
+                                state.statusMessage = L10n.tr("status.ocr.copied_lines", state.selectedOCRLineIDs.count)
                             }
                         }
                         .controlSize(.small)
@@ -300,7 +300,7 @@ struct FloatingToolbarView: View {
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                         Button {
                                             ImageUtils.copyTextToPasteboard(line.text)
-                                            state.statusMessage = "Copied line"
+                                            state.statusMessage = L10n.tr("status.ocr.copied_line")
                                         } label: {
                                             Image(systemName: "doc.on.doc")
                                                 .font(.caption2)
@@ -341,6 +341,7 @@ struct FloatingToolbarView: View {
                     .background(.ultraThickMaterial, in: Capsule())
             }
         }
+        .environment(\.locale, L10n.currentLocale)
     }
 
     @ViewBuilder
