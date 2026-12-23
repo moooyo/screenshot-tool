@@ -139,7 +139,14 @@ final class LongScreenshotController {
                     }
 
                     if self.state.autoScrollEnabled && self.state.isCapturing {
-                        self.sendSyntheticDownScroll()
+                        if ScreenCaptureService.hasAccessibilityPermission() {
+                            self.sendSyntheticDownScroll()
+                        } else {
+                            self.state.autoScrollEnabled = false
+                            self.state.isCapturing = false
+                            self.state.warningBanner = L10n.tr("long.warn.accessibility_needed")
+                            self.setBorderColor(warning: true)
+                        }
                     }
                 }
                 try? await Task.sleep(nanoseconds: 200_000_000)
@@ -204,10 +211,23 @@ final class LongScreenshotController {
 
     private func toggleAutoScroll() {
         if !state.autoScrollEnabled && !ScreenCaptureService.hasAccessibilityPermission() {
+            // Pause live stitching before system permission UI appears so System Settings is never stitched in.
+            state.isCapturing = false
             state.warningBanner = L10n.tr("long.warn.accessibility_needed")
             setBorderColor(warning: true)
-            ScreenCaptureService.openAccessibilitySettings()
+
+            let settings = WeSnapSettings.shared
+            if !settings.hasRequestedAccessibilityPermission {
+                settings.hasRequestedAccessibilityPermission = true
+                ScreenCaptureService.requestAccessibilityPermission()
+            } else {
+                ScreenCaptureService.openAccessibilitySettings()
+            }
             return
+        }
+
+        if WeSnapSettings.shared.hasRequestedAccessibilityPermission {
+            WeSnapSettings.shared.hasRequestedAccessibilityPermission = false
         }
         state.autoScrollEnabled.toggle()
         consecutiveIdleAutoScrollTicks = 0

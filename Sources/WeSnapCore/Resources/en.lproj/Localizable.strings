@@ -61,6 +61,9 @@
 "prefs.permissions.open_settings" = "Open Settings";
 "prefs.permissions.relaunch" = "Relaunch";
 "prefs.permissions.hint" = "Enable WeSnap in System Settings → Privacy & Security → Screen & System Audio Recording, then relaunch. If an older build is already listed, remove it with “-” first.";
+"prefs.permissions.ax.granted" = "Accessibility granted (Auto Scroll)";
+"prefs.permissions.ax.optional" = "Accessibility optional (for Auto Scroll)";
+"prefs.permissions.ax.hint" = "Only needed for Long Screenshot Auto Scroll; takes effect immediately without relaunching.";
 "prefs.section.models" = "Offline CoreML Models";
 "prefs.models.not_found" = "Models directory not found — run scripts/prepare_models.sh";
 "prefs.models.refresh" = "Refresh Status";
@@ -187,7 +190,7 @@
 "long.warn.reached_bottom" = "Reached bottom — auto-scroll stopped";
 "long.warn.max_height" = "Reached max height (%dpx)";
 "long.warn.undid_step" = "Undid last scroll step (paused)";
-"long.warn.accessibility_needed" = "Enable Accessibility permission for Auto Scroll";
+"long.warn.accessibility_needed" = "Accessibility permission needed for Auto Scroll (paused — resumes immediately after enabling)";
 
 /* Pin Window */
 "pin.tooltip.privacy" = "Auto Privacy (M)";

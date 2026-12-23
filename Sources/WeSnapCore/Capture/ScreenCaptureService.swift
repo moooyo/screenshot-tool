@@ -64,6 +64,13 @@ public enum ScreenCaptureService {
         AXIsProcessTrusted()
     }
 
+    /// Prompts for Accessibility permission and registers the app in System Settings → Accessibility.
+    @discardableResult
+    public static func requestAccessibilityPermission() -> Bool {
+        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        return AXIsProcessTrustedWithOptions(options)
+    }
+
     /// Opens macOS System Settings directly to Privacy & Security → Accessibility.
     @MainActor
     public static func openAccessibilitySettings() {

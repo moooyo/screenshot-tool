@@ -42,6 +42,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if ScreenCaptureService.hasScreenRecordingPermission() {
             WeSnapSettings.shared.hasRequestedScreenRecordingPermission = false
         }
+        if ScreenCaptureService.hasAccessibilityPermission() {
+            WeSnapSettings.shared.hasRequestedAccessibilityPermission = false
+        }
         setupStatusBar()
         registerHotKeys()
         hotKeyObserver = NotificationCenter.default.addObserver(
@@ -306,7 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let win = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 520, height: 700),
+            contentRect: CGRect(x: 0, y: 0, width: 520, height: 764),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false

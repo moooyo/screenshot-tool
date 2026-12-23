@@ -384,6 +384,9 @@ struct WeSnapCoreTests {
         #expect(!settings.hasRequestedScreenRecordingPermission)
         settings.hasRequestedScreenRecordingPermission = true
         #expect(settings.hasRequestedScreenRecordingPermission)
+        #expect(!settings.hasRequestedAccessibilityPermission)
+        settings.hasRequestedAccessibilityPermission = true
+        #expect(settings.hasRequestedAccessibilityPermission)
     }
 
     @Test("ScreenCaptureService classifies Screen Recording TCC denial errors")

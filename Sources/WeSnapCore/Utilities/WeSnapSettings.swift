@@ -30,6 +30,7 @@ public final class WeSnapSettings: @unchecked Sendable {
         static let privacyThreshold = "privacyConfidenceThreshold"
         static let appLanguage = "weSnap.appLanguage"
         static let hasRequestedScreenRecordingPermission = "weSnap.hasRequestedScreenRecordingPermission"
+        static let hasRequestedAccessibilityPermission = "weSnap.hasRequestedAccessibilityPermission"
     }
 
     private let defaults: UserDefaults
@@ -41,6 +42,11 @@ public final class WeSnapSettings: @unchecked Sendable {
     public var hasRequestedScreenRecordingPermission: Bool {
         get { defaults.bool(forKey: Keys.hasRequestedScreenRecordingPermission) }
         set { defaults.set(newValue, forKey: Keys.hasRequestedScreenRecordingPermission) }
+    }
+
+    public var hasRequestedAccessibilityPermission: Bool {
+        get { defaults.bool(forKey: Keys.hasRequestedAccessibilityPermission) }
+        set { defaults.set(newValue, forKey: Keys.hasRequestedAccessibilityPermission) }
     }
 
     public var appLanguage: AppLanguage {

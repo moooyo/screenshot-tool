@@ -51,6 +51,8 @@ final class PreferencesModel {
     var modelStatus: [WeSnapModelKind: Bool]
     var hasPermission: Bool
     var hasRequestedPermission: Bool
+    var hasAccessibilityPermission: Bool
+    var hasRequestedAccessibility: Bool
 
     init() {
         self.appLanguage = settings.appLanguage
@@ -68,6 +70,13 @@ final class PreferencesModel {
             settings.hasRequestedScreenRecordingPermission = false
         }
         self.hasRequestedPermission = settings.hasRequestedScreenRecordingPermission
+
+        let axGranted = ScreenCaptureService.hasAccessibilityPermission()
+        self.hasAccessibilityPermission = axGranted
+        if axGranted && settings.hasRequestedAccessibilityPermission {
+            settings.hasRequestedAccessibilityPermission = false
+        }
+        self.hasRequestedAccessibility = settings.hasRequestedAccessibilityPermission
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
@@ -138,6 +147,16 @@ final class PreferencesModel {
         ScreenCaptureService.openScreenRecordingSettings()
     }
 
+    func requestAccessibilityPermission() {
+        settings.hasRequestedAccessibilityPermission = true
+        hasRequestedAccessibility = true
+        ScreenCaptureService.requestAccessibilityPermission()
+    }
+
+    func openAccessibilitySettings() {
+        ScreenCaptureService.openAccessibilitySettings()
+    }
+
     func refresh() {
         modelStatus = ModelRegistry.shared.availableModels()
         let granted = ScreenCaptureService.hasScreenRecordingPermission()
@@ -146,6 +165,13 @@ final class PreferencesModel {
             settings.hasRequestedScreenRecordingPermission = false
         }
         hasRequestedPermission = settings.hasRequestedScreenRecordingPermission
+
+        let axGranted = ScreenCaptureService.hasAccessibilityPermission()
+        hasAccessibilityPermission = axGranted
+        if axGranted && settings.hasRequestedAccessibilityPermission {
+            settings.hasRequestedAccessibilityPermission = false
+        }
+        hasRequestedAccessibility = settings.hasRequestedAccessibilityPermission
     }
 }
 
@@ -181,7 +207,7 @@ struct PreferencesView: View {
             }
             .formStyle(.grouped)
         }
-        .frame(width: 520, height: 700)
+        .frame(width: 520, height: 764)
         .id(model.appLanguage)
         .environment(\.locale, L10n.currentLocale)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -315,6 +341,33 @@ struct PreferencesView: View {
                     }
                     if !model.hasPermission {
                         Text(L10n.tr("prefs.permissions.hint"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Image(systemName: model.hasAccessibilityPermission ? "checkmark.circle.fill" : "info.circle")
+                            .foregroundStyle(model.hasAccessibilityPermission ? .green : .secondary)
+                        Text(L10n.tr(model.hasAccessibilityPermission ? "prefs.permissions.ax.granted" : "prefs.permissions.ax.optional"))
+                        Spacer()
+                        if !model.hasAccessibilityPermission {
+                            if !model.hasRequestedAccessibility {
+                                Button(L10n.tr("prefs.permissions.request")) {
+                                    model.requestAccessibilityPermission()
+                                }
+                                .controlSize(.small)
+                            } else {
+                                Button(L10n.tr("prefs.permissions.open_settings")) {
+                                    model.openAccessibilitySettings()
+                                }
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                    if !model.hasAccessibilityPermission {
+                        Text(L10n.tr("prefs.permissions.ax.hint"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

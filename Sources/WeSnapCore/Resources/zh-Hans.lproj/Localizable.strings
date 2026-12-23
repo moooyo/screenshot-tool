@@ -61,6 +61,9 @@
 "prefs.permissions.open_settings" = "打开系统设置";
 "prefs.permissions.relaunch" = "重新启动";
 "prefs.permissions.hint" = "在“系统设置 → 隐私与安全性 → 录屏与系统录音”中启用 WeSnap 并重新启动即可。如存在旧版记录，请先点“-”移除后重新添加。";
+"prefs.permissions.ax.granted" = "已授予辅助功能权限（支持自动滚动）";
+"prefs.permissions.ax.optional" = "辅助功能权限未授予（可选，用于自动滚动）";
+"prefs.permissions.ax.hint" = "仅滚动长截图的“自动滚动”需要；在系统设置中勾选后立即生效，无需重启。";
 "prefs.section.models" = "离线 CoreML 模型";
 "prefs.models.not_found" = "未找到模型目录 — 请运行 scripts/prepare_models.sh";
 "prefs.models.refresh" = "刷新状态";
@@ -187,7 +190,7 @@
 "long.warn.reached_bottom" = "已滚动到底部 — 自动滚动已停止";
 "long.warn.max_height" = "已达到最大拼接高度 (%dpx)";
 "long.warn.undid_step" = "已撤销上一步拼接（已暂停）";
-"long.warn.accessibility_needed" = "自动滚动需要“辅助功能”权限";
+"long.warn.accessibility_needed" = "自动滚动需要“辅助功能”权限（已暂停，勾选后无需重启即可继续）";
 
 /* Pin Window */
 "pin.tooltip.privacy" = "自动隐私打码 (M)";
