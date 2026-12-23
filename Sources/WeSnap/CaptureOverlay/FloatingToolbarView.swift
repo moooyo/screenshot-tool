@@ -654,53 +654,34 @@ struct CaptureHUDView: View {
 
     @ViewBuilder
     private var autoPrivacyControls: some View {
-        HStack(spacing: 8) {
-            Text(L10n.tr("capture.redact.auto"))
-                .font(.system(size: 12.5))
-                .foregroundStyle(.white)
-
-            Toggle("", isOn: Binding(
-                get: { state.privacyActive },
-                set: {
-                    state.setAutoPrivacyEnabled($0)
-                    onNeedsRedraw()
-                }
-            ))
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .tint(WSTheme.accentFill)
-            .labelsHidden()
-
-            if state.isRunningPrivacy {
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(0.78)
-            } else if state.privacyActive {
-                let nonEmptyCats = PrivacyCategory.allCases.filter { cat in
-                    state.privacyRegions.contains(where: { $0.category == cat })
-                }
-                if nonEmptyCats.isEmpty {
-                    Text(L10n.tr("capture.redact.none"))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Color.white.opacity(0.68))
+        Button {
+            state.toggleAutoPrivacy()
+            onNeedsRedraw()
+        } label: {
+            HStack(spacing: 6) {
+                if state.isRunningPrivacy {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.72)
+                        .frame(width: 13, height: 13)
                 } else {
-                    HStack(spacing: 4) {
-                        ForEach(nonEmptyCats, id: \.rawValue) { cat in
-                            let matching = state.privacyRegions.filter { $0.category == cat }
-                            let enabled = matching.contains(where: \.enabled)
-                            WSChipButton(
-                                title: cat.label,
-                                count: matching.count,
-                                isSelected: enabled
-                            ) {
-                                state.setPrivacyCategory(cat, enabled: !enabled)
-                                onNeedsRedraw()
-                            }
-                        }
-                    }
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 11.5, weight: .semibold))
                 }
+                Text(L10n.tr("capture.redact.auto"))
+                    .font(.system(size: 12.5, weight: state.privacyActive ? .semibold : .medium))
             }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+            .background(
+                state.privacyActive ? WSTheme.accentFill : WSTheme.controlFill,
+                in: Capsule()
+            )
+            .contentShape(Capsule())
         }
+        .buttonStyle(WSScalePressButtonStyle())
+        .disabled(state.isRunningPrivacy)
     }
 
     // MARK: - Recognize Bar (02-capture.md)

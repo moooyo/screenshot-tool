@@ -108,6 +108,9 @@ final class CaptureOverlayController: NSObject {
         canvas.onStateChanged = { [weak self] in
             self?.canvasView.syncChromeLayers(animated: false)
         }
+        state.onCanvasNeedsRedraw = { [weak self] in
+            self?.canvasView.needsDisplay = true
+        }
         canvas.onDoubleClickCopy = { [weak self] in
             if self?.state.mode == .long {
                 self?.switchToLongScreenshot()

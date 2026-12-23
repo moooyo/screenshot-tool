@@ -97,6 +97,7 @@ final class CaptureSessionState {
 
     // Cached rendered preview for pixel-level redactions & annotations inside selection
     var renderedSelectionPreview: CGImage?
+    @ObservationIgnored var onCanvasNeedsRedraw: (() -> Void)?
 
     // Transient feedback banners
     var transientBanner: String?
@@ -371,6 +372,7 @@ final class CaptureSessionState {
 
     func refreshPreview() {
         renderedSelectionPreview = finalRenderedImage(applyWindowMask: false)
+        onCanvasNeedsRedraw?()
     }
 
     // MARK: - Annotation Editing & Undo
@@ -443,19 +445,26 @@ final class CaptureSessionState {
 
     // MARK: - Auto Privacy
 
-    func setAutoPrivacyEnabled(_ enabled: Bool) {
-        if !enabled {
+    func toggleAutoPrivacy() {
+        if privacyActive {
             privacyActive = false
             refreshPreview()
             return
         }
         if !privacyRegions.isEmpty {
-            privacyActive = true
-            refreshPreview()
+            if privacyRegions.contains(where: \.enabled) {
+                privacyActive = true
+                refreshPreview()
+            } else {
+                showTransientBanner(L10n.tr("capture.redact.none"))
+            }
             return
         }
         guard let raw = rawSelectionImage(), !isRunningPrivacy else { return }
-        privacyActive = true
+        // Always pick up the latest categories and threshold configured in Settings.
+        let settings = WeSnapSettings.shared
+        privacyThreshold = Float(settings.privacyConfidenceThreshold)
+        defaultPrivacyCategories = settings.privacyCategories
         runAutoPrivacyDetection(on: raw, previouslyDisabled: [])
     }
 
@@ -490,6 +499,12 @@ final class CaptureSessionState {
                 await MainActor.run {
                     self.privacyRegions = regions
                     self.isRunningPrivacy = false
+                    if regions.contains(where: \.enabled) {
+                        self.privacyActive = true
+                    } else {
+                        self.privacyActive = false
+                        self.showTransientBanner(L10n.tr("capture.redact.none"))
+                    }
                     self.refreshPreview()
                 }
             } catch {
@@ -513,13 +528,6 @@ final class CaptureSessionState {
             }
         }
         return false
-    }
-
-    func setPrivacyCategory(_ cat: PrivacyCategory, enabled: Bool) {
-        for idx in privacyRegions.indices where privacyRegions[idx].category == cat {
-            privacyRegions[idx].enabled = enabled
-        }
-        refreshPreview()
     }
 
     // MARK: - Combined Recognition (OCR + QBar in parallel)
@@ -570,6 +578,7 @@ final class CaptureSessionState {
                 self.qrDetections = qrHits
                 self.showTextPanel = false
                 self.stage = .recognizing
+                self.onCanvasNeedsRedraw?()
             }
         }
     }
