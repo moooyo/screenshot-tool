@@ -589,7 +589,7 @@ struct CaptureHUDView: View {
                     )
                 }
 
-                // Group 6: Done (42pt)
+                // Group 6: Done (40pt optically balanced circle)
                 WSDoneButton(
                     id: "tb.done",
                     title: L10n.tr("toolbar.tooltip.copy"),

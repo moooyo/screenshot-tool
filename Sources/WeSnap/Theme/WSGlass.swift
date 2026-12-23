@@ -9,9 +9,9 @@ enum WSGlassConfig {
     static let darkOverlayTint: Color? = Color.black.opacity(0.34)
 
     /// Translucent emerald Liquid Glass tint for the circular Done (`✓`) button (verified via macOS 27.3 VM bench):
-    /// preserves identical Liquid Glass refraction & specular rim physics next to `[×]` without opaque neon artifacts,
-    /// while staying rich and high-contrast for the white checkmark over both dark scrims and pure white (#FFFFFF) windows.
-    static let doneOverlayTint = Color(red: 0x16 / 255.0, green: 0xA3 / 255.0, blue: 0x54 / 255.0).opacity(0.70)
+    /// deeper emerald at 60% opacity avoids bright outer-rim bloom next to smoky dark glass groups while
+    /// keeping the white checkmark legible over both dark scrims and pure white (#FFFFFF) windows.
+    static let doneOverlayTint = Color(red: 0x12 / 255.0, green: 0x8F / 255.0, blue: 0x4A / 255.0).opacity(0.60)
 }
 
 extension View {

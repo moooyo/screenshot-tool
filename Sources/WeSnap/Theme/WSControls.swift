@@ -72,7 +72,8 @@ struct WSIconButton: View {
     }
 }
 
-/// Prominent 42 × 42 translucent emerald Liquid Glass checkmark Done button.
+/// Prominent 40 × 40 translucent emerald Liquid Glass checkmark Done button
+/// (1pt optical inset relative to 42pt dark glass groups so its higher-contrast rim reads identically sized).
 struct WSDoneButton: View {
     let id: String
     let title: String
@@ -111,9 +112,9 @@ struct WSDoneButton: View {
                 action()
             } label: {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: WSTheme.doneButtonWidth, height: WSTheme.groupHeight)
+                    .frame(width: WSTheme.doneButtonWidth, height: WSTheme.doneButtonWidth)
                     .background(isHovered ? Color.white.opacity(0.14) : Color.clear, in: Circle())
                     .contentShape(Circle())
             }
@@ -127,9 +128,9 @@ struct WSDoneButton: View {
                 action()
             } label: {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
             }
-            .buttonStyle(WSProminentCapsuleButtonStyle(width: WSTheme.doneButtonWidth, height: WSTheme.groupHeight))
+            .buttonStyle(WSProminentCapsuleButtonStyle(width: WSTheme.doneButtonWidth, height: WSTheme.doneButtonWidth))
             .focusEffectDisabled()
         }
     }
