@@ -4,12 +4,22 @@ import AppKit
 import ApplicationServices
 import ScreenCaptureKit
 
-public struct WindowCandidate: Sendable {
+public struct WindowCandidate: Sendable, Equatable {
     public let windowID: CGWindowID
     public let ownerName: String
     public let title: String
-    /// Frame in global top-left display points (matching CGWindowList / ScreenCaptureKit coordinates).
+    /// Frame in display-local top-left points.
     public let frame: CGRect
+    /// True when the window extends past the display bounds (corners are clipped, treat as square).
+    public let isClippedByDisplay: Bool
+
+    public init(windowID: CGWindowID, ownerName: String, title: String, frame: CGRect, isClippedByDisplay: Bool = false) {
+        self.windowID = windowID
+        self.ownerName = ownerName
+        self.title = title
+        self.frame = frame
+        self.isClippedByDisplay = isClippedByDisplay
+    }
 }
 
 public struct CapturedDisplay: @unchecked Sendable {
@@ -196,6 +206,93 @@ public enum ScreenCaptureService {
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 
+    /// Default hover corner radius before single-window alpha capture resolves.
+    /// Measured on macOS 27.3 (Finder, Safari, TextEdit, System Settings, unified/preference toolbars):
+    /// continuous squircle contour best-fits circular radius 16pt (`row0 = 17.5pt`, `diag = 5.0pt`).
+    public static var defaultWindowCornerRadius: CGFloat {
+        if #available(macOS 26, *) {
+            return 16
+        }
+        return 10
+    }
+
+    /// Captures a single window image with `ignoreShadowsSingleWindow = true` so callers can extract
+    /// its exact alpha channel for transparent rounded window corners.
+    public static func captureWindowAlphaSource(windowID: CGWindowID, scaleFactor: CGFloat) async -> CGImage? {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+              let scWindow = content.windows.first(where: { $0.windowID == windowID }) else {
+            return nil
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: scWindow)
+        let config = SCStreamConfiguration()
+        config.width = max(2, Int((scWindow.frame.width * scaleFactor).rounded()))
+        config.height = max(2, Int((scWindow.frame.height * scaleFactor).rounded()))
+        config.scalesToFit = false
+        config.captureResolution = .best
+        config.ignoreShadowsSingleWindow = true
+        config.showsCursor = false
+        config.capturesAudio = false
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+        return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+
+    /// Estimates the best-fit circular corner radius in points from a single-window alpha image
+    /// by fitting the top-left alpha contour across multiple scanlines. Returns 0 if square or unreadable.
+    public static func estimateCornerRadius(fromAlphaImage image: CGImage, scaleFactor: CGFloat) -> CGFloat {
+        let s = max(1, scaleFactor)
+        let w = image.width
+        let h = image.height
+        let probe = min(w / 2, h / 2, Int((40 * s).rounded()))
+        guard probe >= 4 else { return 0 }
+
+        var alpha = [UInt8](repeating: 0, count: probe * probe)
+        let grayCS = CGColorSpaceCreateDeviceGray()
+        guard let ctx = CGContext(
+            data: &alpha,
+            width: probe,
+            height: probe,
+            bitsPerComponent: 8,
+            bytesPerRow: probe,
+            space: grayCS,
+            bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue
+        ) else { return 0 }
+
+        guard let topLeft = image.cropping(to: CGRect(x: 0, y: 0, width: probe, height: probe)) else { return 0 }
+        ctx.draw(topLeft, in: CGRect(x: 0, y: 0, width: probe, height: probe))
+
+        var row0 = 0
+        while row0 < probe && alpha[row0] < 128 { row0 += 1 }
+        guard row0 >= Int((2 * s).rounded()) else { return 0 }
+
+        let maxY = min(probe - 1, row0)
+        let step = max(1, Int((2 * s).rounded()))
+        var samples: [(yPt: Double, xPt: Double)] = []
+        var yPx = 0
+        while yPx <= maxY {
+            var xPx = 0
+            while xPx < probe && alpha[yPx * probe + xPx] < 128 { xPx += 1 }
+            samples.append((Double(yPx) / Double(s), Double(xPx) / Double(s)))
+            yPx += step
+        }
+
+        let maxCandidate = max(4, min(32, Int((Double(row0) / Double(s)).rounded()) + 2))
+        var bestR = Int((Double(row0) / Double(s)).rounded())
+        var bestErr = Double.greatestFiniteMagnitude
+        for candidate in 2...maxCandidate {
+            let r = Double(candidate)
+            var err = 0.0
+            for (y, ax) in samples {
+                let cx = y < r ? (r - sqrt(max(0, r * r - (r - y) * (r - y)))) : 0.0
+                err += abs(cx - ax)
+            }
+            if err < bestErr {
+                bestErr = err
+                bestR = candidate
+            }
+        }
+        return CGFloat(bestR)
+    }
+
     /// Lists visible normal-layer windows intersecting `displayBounds`, ordered front-to-back.
     public static func enumerateVisibleWindows(on displayBounds: CGRect, excludingPID: pid_t? = nil) -> [WindowCandidate] {
         guard let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
@@ -212,6 +309,7 @@ public enum ScreenCaptureService {
             let clipped = bounds.intersection(displayBounds)
             guard !clipped.isNull, clipped.width >= 30, clipped.height >= 30 else { continue }
 
+            let isClipped = abs(clipped.width - bounds.width) > 1 || abs(clipped.height - bounds.height) > 1
             // Convert to display-local top-left coordinates.
             let local = CGRect(
                 x: clipped.minX - displayBounds.minX,
@@ -222,7 +320,7 @@ public enum ScreenCaptureService {
             let wid = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value ?? 0
             let owner = info[kCGWindowOwnerName as String] as? String ?? ""
             let title = info[kCGWindowName as String] as? String ?? ""
-            result.append(WindowCandidate(windowID: wid, ownerName: owner, title: title, frame: local))
+            result.append(WindowCandidate(windowID: wid, ownerName: owner, title: title, frame: local, isClippedByDisplay: isClipped))
         }
         return result
     }

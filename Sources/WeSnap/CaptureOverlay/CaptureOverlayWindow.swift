@@ -4,26 +4,25 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WeSnapCore
 
-/// Fullscreen borderless overlay panel that hosts the screenshot selection canvas and floating SwiftUI toolbar.
+/// Fullscreen borderless overlay panel hosting the frozen GPU backdrop, `CaptureCanvasView`,
+/// and the fullscreen transparent `CaptureHUDView` (`PassThroughHostingView`).
 @MainActor
 final class CaptureOverlayController: NSObject {
     private let state: CaptureSessionState
     private let panel: KeyablePanel
     private let backdropView: NSView
     private let canvasView: CaptureCanvasView
-    private var toolbarHost: NSHostingView<FloatingToolbarView>?
+    private let hudHost: PassThroughHostingView<CaptureHUDView>
+    private let hitStore = HUDHitRegionStore()
     private var keyMonitor: Any?
 
     var onFinish: (() -> Void)?
-    var onPinImage: ((CGImage, CGRect) -> Void)?
+    var onSuccessFeedback: (() -> Void)?
+    var onPinImage: ((CGImage, CGRect, Bool) -> Void)?
     var onStartLongScreenshot: ((CapturedDisplay, CGRect) -> Void)?
 
-    init(display: CapturedDisplay, privacyThreshold: Float = 0.55, autoStartLongScreenshot: Bool = false) {
-        self.state = CaptureSessionState(
-            display: display,
-            privacyThreshold: privacyThreshold,
-            autoStartLongScreenshot: autoStartLongScreenshot
-        )
+    init(display: CapturedDisplay, initialMode: CaptureMode = .capture) {
+        self.state = CaptureSessionState(display: display, initialMode: initialMode)
 
         let p = KeyablePanel(
             contentRect: display.screenFrame,
@@ -39,6 +38,8 @@ final class CaptureOverlayController: NSObject {
         p.animationBehavior = .none
         p.ignoresMouseEvents = false
         p.acceptsMouseMovedEvents = true
+        // Capture glass is always dark (01-foundation.md).
+        p.appearance = NSAppearance(named: .darkAqua)
         self.panel = p
 
         // Non-flipped GPU backdrop view displays the frozen 1:1 screenshot immediately with zero shift or CPU redraw.
@@ -54,42 +55,70 @@ final class CaptureOverlayController: NSObject {
         canvas.autoresizingMask = [.width, .height]
         canvas.alphaValue = 0
         self.canvasView = canvas
+
+        // Compute safeTop and safeBottom from NSScreen.visibleFrame (02-capture.md).
+        let screen = NSScreen.screens.first(where: { $0.frame == display.screenFrame }) ?? NSScreen.main
+        let sf = display.screenFrame
+        let vf = screen?.visibleFrame ?? sf
+        let safeTop = max(12, sf.maxY - vf.maxY + 8)
+        let safeBottom = max(10, vf.minY - sf.minY + 12)
+
+        let placeholderHUD = CaptureHUDView(
+            state: state,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            hitStore: hitStore,
+            onCopy: {},
+            onCopyRecognizedText: {},
+            onSave: {},
+            onPin: {},
+            onStartLongScreenshot: {},
+            onCancel: {},
+            onNeedsRedraw: {}
+        )
+        let host = PassThroughHostingView(rootView: placeholderHUD, hitStore: hitStore)
+        host.frame = CGRect(origin: .zero, size: size)
+        host.autoresizingMask = [.width, .height]
+        host.alphaValue = 0
+        self.hudHost = host
+
         super.init()
 
-        backdrop.addSubview(canvas)
-        p.contentView = backdrop
-
-        canvas.onSelectionChanged = { [weak self] in
-            self?.layoutToolbar()
-        }
-        canvas.onDoubleClickCopy = { [weak self] in
-            self?.copyAndClose()
-        }
-        canvas.onAutoStartLongScreenshot = { [weak self] in
-            self?.switchToLongScreenshot()
-        }
-
-        let toolbarView = FloatingToolbarView(
+        host.rootView = CaptureHUDView(
             state: state,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            hitStore: hitStore,
             onCopy: { [weak self] in self?.copyAndClose() },
+            onCopyRecognizedText: { [weak self] in self?.copyRecognizedTextAndClose() },
             onSave: { [weak self] in self?.saveImage() },
             onPin: { [weak self] in self?.pinAndClose() },
             onStartLongScreenshot: { [weak self] in self?.switchToLongScreenshot() },
             onCancel: { [weak self] in self?.close() },
             onNeedsRedraw: { [weak self] in
+                self?.canvasView.syncChromeLayers(animated: false)
                 self?.canvasView.needsDisplay = true
-                DispatchQueue.main.async { self?.layoutToolbar() }
             }
         )
-        let host = NSHostingView(rootView: toolbarView)
-        host.isHidden = true
-        canvas.addSubview(host)
-        self.toolbarHost = host
+
+        backdrop.addSubview(canvas)
+        backdrop.addSubview(host)
+        p.contentView = backdrop
+
+        canvas.onStateChanged = { [weak self] in
+            self?.canvasView.syncChromeLayers(animated: false)
+        }
+        canvas.onDoubleClickCopy = { [weak self] in
+            if self?.state.mode == .long {
+                self?.switchToLongScreenshot()
+            } else {
+                self?.copyAndClose()
+            }
+        }
     }
 
     func show() {
-        // Pre-sync cursor & hovered window and cover the screen with the 1:1 frozen frame BEFORE activating WeSnap
-        // so the previously active app behind us deactivates invisibly with zero visible flash or shift.
+        // Order preserved (README.md): frozen backdrop -> orderFront -> activate -> fade in scrim 0.12s.
         canvasView.syncInitialMousePosition()
         panel.setFrame(state.display.screenFrame, display: true)
         canvasView.displayIfNeeded()
@@ -99,16 +128,17 @@ final class CaptureOverlayController: NSObject {
         panel.makeFirstResponder(canvasView)
         installKeyMonitor()
 
-        // Smoothly fade in the subtle gray scrim and snap chrome after the seamless freeze.
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.12
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             canvasView.animator().alphaValue = 1.0
+            hudHost.animator().alphaValue = 1.0
         }
     }
 
     func close() {
         canvasView.commitPendingTextIfNeeded()
+        canvasView.restoreSystemCursorIfNeeded()
         if let m = keyMonitor {
             NSEvent.removeMonitor(m)
             keyMonitor = nil
@@ -117,68 +147,35 @@ final class CaptureOverlayController: NSObject {
         onFinish?()
     }
 
-    private func selectTool(_ tool: AnnotationTool) {
-        state.activeTool = (state.activeTool == tool) ? .none : tool
-        canvasView.needsDisplay = true
-        DispatchQueue.main.async { self.layoutToolbar() }
-    }
-
-    private func layoutToolbar() {
-        guard let host = toolbarHost else { return }
-        guard state.isSelectionConfirmed, let sel = state.selectionRect else {
-            host.isHidden = true
-            return
-        }
-        host.isHidden = false
-        host.layoutSubtreeIfNeeded()
-        let fitting = host.fittingSize
-        let margin: CGFloat = 12
-
-        // Reserve space for the macOS Dock and menu bar using NSScreen.visibleFrame.
-        let screen = NSScreen.screens.first(where: { $0.frame == state.display.screenFrame }) ?? NSScreen.main
-        let sf = state.display.screenFrame
-        let vf = screen?.visibleFrame ?? sf
-        let safeTop = max(margin, sf.maxY - vf.maxY + 8)
-        let safeBottom = max(margin, vf.minY - sf.minY + 12)
-        let maxAllowedY = canvasView.bounds.height - safeBottom
-
-        var tx = sel.maxX - fitting.width
-        if tx < margin { tx = max(margin, sel.minX) }
-        if tx + fitting.width > canvasView.bounds.width - margin {
-            tx = max(margin, canvasView.bounds.width - fitting.width - margin)
-        }
-
-        var ty = sel.maxY + 8
-        if ty + fitting.height > maxAllowedY {
-            // Try placing above selection first; if that also doesn't fit, tuck inside bottom of selection.
-            let aboveY = sel.minY - fitting.height - 8
-            if aboveY >= safeTop {
-                ty = aboveY
-            } else {
-                ty = max(safeTop, min(maxAllowedY - fitting.height, sel.maxY - fitting.height - 8))
-            }
-        }
-        host.frame = CGRect(x: tx, y: ty, width: fitting.width, height: fitting.height)
-    }
-
     private func copyAndClose() {
         canvasView.commitPendingTextIfNeeded()
-        if let img = state.finalRenderedImage() {
+        if let img = state.finalRenderedImage(applyWindowMask: true) {
             ImageUtils.copyToPasteboard(img)
             CaptureHistoryStore.shared.recordAsync(image: img, kind: .screenshot)
+            onSuccessFeedback?()
         }
         close()
     }
 
+    private func copyRecognizedTextAndClose() {
+        if let txt = state.selectedOCRText() {
+            ImageUtils.copyTextToPasteboard(txt)
+            onSuccessFeedback?()
+            close()
+        }
+    }
+
     private func saveImage() {
         canvasView.commitPendingTextIfNeeded()
-        guard let img = state.finalRenderedImage() else { return }
-
         let settings = WeSnapSettings.shared
+        // JPEG has no alpha channel: never clip corners when saving JPEG (02-capture.md).
+        let isPNG = (settings.saveFormat == .png)
+
         if settings.autoSaveWithoutDialog {
-            if let savedURL = try? settings.quickSave(img, prefix: "WeSnap") {
+            if let img = state.finalRenderedImage(applyWindowMask: isPNG),
+               (try? settings.quickSave(img, prefix: "WeSnap")) != nil {
                 CaptureHistoryStore.shared.recordAsync(image: img, kind: .screenshot)
-                state.statusMessage = L10n.tr("status.saved_file", savedURL.lastPathComponent)
+                onSuccessFeedback?()
                 close()
                 return
             }
@@ -187,14 +184,19 @@ final class CaptureOverlayController: NSObject {
         // Temporarily lower overlay level so NSSavePanel appears cleanly above it.
         panel.level = .floating
         let savePanel = NSSavePanel()
-        savePanel.allowedContentTypes = settings.saveFormat == .png ? [.png, .jpeg] : [.jpeg, .png]
+        savePanel.allowedContentTypes = isPNG ? [.png, .jpeg] : [.jpeg, .png]
         savePanel.directoryURL = settings.defaultSaveDirectory
         savePanel.nameFieldStringValue = settings.suggestedFilename(prefix: "WeSnap")
 
         let resp = savePanel.runModal()
         if resp == .OK, let url = savePanel.url {
-            try? ImageUtils.save(img, to: url)
-            CaptureHistoryStore.shared.recordAsync(image: img, kind: .screenshot)
+            let ext = url.pathExtension.lowercased()
+            let applyMask = (ext != "jpg" && ext != "jpeg")
+            if let img = state.finalRenderedImage(applyWindowMask: applyMask) {
+                try? ImageUtils.save(img, to: url)
+                CaptureHistoryStore.shared.recordAsync(image: img, kind: .screenshot)
+                onSuccessFeedback?()
+            }
             close()
         } else {
             panel.level = .screenSaver
@@ -203,9 +205,10 @@ final class CaptureOverlayController: NSObject {
 
     private func pinAndClose() {
         canvasView.commitPendingTextIfNeeded()
-        guard let img = state.finalRenderedImage(), let sel = state.selectionRect else { return }
+        let hasWindowRoundedAlpha = (state.snappedWindowAlphaMask != nil && state.snappedWindowRadius > 0)
+        guard let img = state.finalRenderedImage(applyWindowMask: true),
+              let sel = state.selectionRect else { return }
         CaptureHistoryStore.shared.recordAsync(image: img, kind: .screenshot)
-        // Convert display-local top-left `sel` into AppKit global bottom-left screen frame.
         let sf = state.display.screenFrame
         let appKitRect = CGRect(
             x: sf.minX + sel.minX,
@@ -214,7 +217,7 @@ final class CaptureOverlayController: NSObject {
             height: sel.height
         )
         close()
-        onPinImage?(img, appKitRect)
+        onPinImage?(img, appKitRect, hasWindowRoundedAlpha)
     }
 
     private func switchToLongScreenshot() {
@@ -227,8 +230,9 @@ final class CaptureOverlayController: NSObject {
     private func installKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            // Do not hijack keys while user is typing inline text.
-            if self.panel.firstResponder is NSTextView {
+
+            // Allow inline NSTextField / IME to handle all typing except Esc.
+            if self.panel.firstResponder is NSTextView || self.canvasView.isEditingText {
                 if event.keyCode == 53 { // Esc
                     self.canvasView.commitPendingTextIfNeeded()
                     return nil
@@ -237,76 +241,117 @@ final class CaptureOverlayController: NSObject {
             }
 
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if event.keyCode == 53 { // Escape
+
+            // Esc priority (02-capture.md): text commit -> exit recognizing -> cancel capture
+            if event.keyCode == 53 {
+                if self.state.stage == .recognizing {
+                    self.state.exitRecognition()
+                    self.canvasView.syncChromeLayers(animated: false)
+                    self.canvasView.needsDisplay = true
+                    return nil
+                }
                 self.close()
                 return nil
             }
-            if event.keyCode == 36 || event.keyCode == 76 { // Return / Enter
-                if self.state.isSelectionConfirmed {
-                    self.copyAndClose()
+
+            // Tab switches Capture <-> Long Capture in selecting stage
+            if event.keyCode == 48, flags.isEmpty, self.state.stage == .selecting {
+                self.state.mode = (self.state.mode == .capture) ? .long : .capture
+                return nil
+            }
+
+            // C copies pointer color hex in selecting stage without exiting
+            if flags.isEmpty, self.state.stage == .selecting,
+               event.charactersIgnoringModifiers?.lowercased() == "c" {
+                self.canvasView.copyPointerColorHex()
+                return nil
+            }
+
+            // Return / Enter
+            if event.keyCode == 36 || event.keyCode == 76 {
+                if self.state.stage == .editing {
+                    if self.state.mode == .long {
+                        self.switchToLongScreenshot()
+                    } else {
+                        self.copyAndClose()
+                    }
+                    return nil
+                }
+                if self.state.stage == .recognizing {
+                    self.copyRecognizedTextAndClose()
                     return nil
                 }
             }
+
+            // Delete / Forward Delete removes selected annotation
+            if (event.keyCode == 51 || event.keyCode == 117), flags.isEmpty, self.state.stage == .editing {
+                if self.state.deleteSelectedAnnotation() {
+                    self.canvasView.needsDisplay = true
+                    return nil
+                }
+            }
+
+            // Command shortcuts
             if flags == .command {
                 switch event.charactersIgnoringModifiers?.lowercased() {
                 case "a":
-                    if let ocr = self.state.ocrResult {
+                    if self.state.stage == .recognizing, let ocr = self.state.ocrResult {
                         self.state.selectedOCRLineIDs = Set(ocr.lines.map(\.id))
-                        self.state.statusMessage = L10n.tr("status.ocr.selected_all", ocr.lines.count)
                         self.canvasView.needsDisplay = true
                         return nil
                     }
                 case "c":
-                    if self.state.ocrResult != nil, let txt = self.state.selectedOCRText() {
-                        ImageUtils.copyTextToPasteboard(txt)
-                        self.state.statusMessage = L10n.tr("status.ocr.copied_lines", self.state.selectedOCRLineIDs.count)
+                    if self.state.stage == .recognizing {
+                        self.copyRecognizedTextAndClose()
                         return nil
                     }
-                    if self.state.isSelectionConfirmed {
+                    if self.state.stage == .editing, self.state.mode == .capture {
                         self.copyAndClose()
                         return nil
                     }
                 case "s":
-                    if self.state.isSelectionConfirmed {
+                    if self.state.stage == .editing, self.state.mode == .capture {
                         self.saveImage()
                         return nil
                     }
                 case "z":
-                    self.state.undo()
-                    self.canvasView.needsDisplay = true
-                    return nil
+                    if self.state.stage == .editing {
+                        self.state.undo()
+                        self.canvasView.needsDisplay = true
+                        return nil
+                    }
                 default:
                     break
                 }
             }
+
             if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "z" {
-                self.state.redo()
-                self.canvasView.needsDisplay = true
-                return nil
-            }
-            if flags.isEmpty, self.state.isSelectionConfirmed {
-                let ch = event.charactersIgnoringModifiers?.lowercased()
-                switch ch {
-                case "1": self.selectTool(.rectangle); return nil
-                case "2": self.selectTool(.ellipse); return nil
-                case "3": self.selectTool(.arrow); return nil
-                case "4": self.selectTool(.pen); return nil
-                case "5": self.selectTool(.highlighter); return nil
-                case "6": self.selectTool(.text); return nil
-                case "7": self.selectTool(.counter); return nil
-                case "8": self.selectTool(.mosaic); return nil
-                case "9": self.selectTool(.blur); return nil
-                case "p":
-                    self.pinAndClose(); return nil
-                case "m":
-                    self.state.toggleAutoPrivacy()
+                if self.state.stage == .editing {
+                    self.state.redo()
                     self.canvasView.needsDisplay = true
-                    DispatchQueue.main.async { self.layoutToolbar() }
                     return nil
+                }
+            }
+
+            // Single-key shortcuts in editing stage (capture mode)
+            if flags.isEmpty, self.state.stage == .editing, self.state.mode == .capture {
+                switch event.charactersIgnoringModifiers?.lowercased() {
+                case "1": self.state.toggleShapeGroup(); self.canvasView.needsDisplay = true; return nil
+                case "2": self.state.toggleTool(.arrow); self.canvasView.needsDisplay = true; return nil
+                case "3": self.state.toggleTool(.pen); self.canvasView.needsDisplay = true; return nil
+                case "4": self.state.toggleTool(.highlighter); self.canvasView.needsDisplay = true; return nil
+                case "5": self.state.toggleTool(.text); self.canvasView.needsDisplay = true; return nil
+                case "6": self.state.toggleTool(.counter); self.canvasView.needsDisplay = true; return nil
+                case "7": self.state.toggleRedactGroup(); self.canvasView.needsDisplay = true; return nil
                 case "o":
-                    self.state.runOCR()
+                    self.state.runRecognition()
                     self.canvasView.needsDisplay = true
-                    DispatchQueue.main.async { self.layoutToolbar() }
+                    return nil
+                case "l":
+                    self.switchToLongScreenshot()
+                    return nil
+                case "p":
+                    self.pinAndClose()
                     return nil
                 default:
                     break

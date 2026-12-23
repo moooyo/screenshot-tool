@@ -5,16 +5,18 @@ import CoreGraphics
 public enum PrivacyCategory: Int, CaseIterable, Sendable {
     case avatar = 0
     case nickname = 1
-    case qrOrCode = 2
-    case sensitiveId = 3
+    case face = 2
+    case codeOrID = 3
     case chatText = 4
+
+    public static let defaultEnabled: Set<PrivacyCategory> = [.avatar, .nickname, .face, .codeOrID]
 
     public var label: String {
         switch self {
         case .avatar: return L10n.tr("privacy.category.avatar")
         case .nickname: return L10n.tr("privacy.category.nickname")
-        case .qrOrCode: return L10n.tr("privacy.category.face")
-        case .sensitiveId: return L10n.tr("privacy.category.code_id")
+        case .face: return L10n.tr("privacy.category.face")
+        case .codeOrID: return L10n.tr("privacy.category.code_id")
         case .chatText: return L10n.tr("privacy.category.text")
         }
     }
@@ -25,7 +27,7 @@ public struct PrivacyRegion: Identifiable, Sendable {
     public let category: PrivacyCategory
     public let score: Float
     /// Pixel coordinates in top-left origin relative to the input `CGImage`.
-    public let rect: CGRect
+    public var rect: CGRect
     public var enabled: Bool
 
     public init(id: UUID = UUID(), category: PrivacyCategory, score: Float, rect: CGRect, enabled: Bool = true) {
@@ -54,7 +56,7 @@ public final class PrivacyDetector: @unchecked Sendable {
         in cgImage: CGImage,
         confidenceThreshold: Float = 0.55,
         iouThreshold: Float = 0.50,
-        defaultEnabledCategories: Set<PrivacyCategory> = [.avatar, .nickname, .qrOrCode, .sensitiveId]
+        defaultEnabledCategories: Set<PrivacyCategory> = PrivacyCategory.defaultEnabled
     ) throws -> [PrivacyRegion] {
         let model = try registry.model(for: .privacyDetect)
         guard let lb = ImageUtils.letterboxTopLeftRGBA(cgImage: cgImage, dstSize: inputSize, fillGray: 0) else {

@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 import WeSnapCore
 
@@ -15,28 +16,118 @@ struct WeSnapMain {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+@Observable
+private final class RecentMenuThumbnailsModel {
+    var items: [CaptureHistoryItem] = []
+    var copiedItemID: UUID?
+    var thumbnails: [UUID: NSImage] = [:]
+
+    func refresh() {
+        let latest = Array(CaptureHistoryStore.shared.allItems().prefix(4))
+        items = latest
+        var next: [UUID: NSImage] = [:]
+        for item in latest {
+            if let img = CaptureHistoryStore.shared.loadThumbnailNSImage(for: item) {
+                next[item.id] = img
+            }
+        }
+        thumbnails = next
+        copiedItemID = nil
+    }
+}
+
+private struct RecentMenuThumbnailsView: View {
+    @Bindable var model: RecentMenuThumbnailsModel
+    let onSelectItem: (CaptureHistoryItem) -> Void
+
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(0..<4, id: \.self) { idx in
+                if idx < model.items.count {
+                    let item = model.items[idx]
+                    let isCopied = (model.copiedItemID == item.id)
+                    let timeStr = Self.timeFormatter.string(from: item.createdAt)
+                    Button {
+                        onSelectItem(item)
+                    } label: {
+                        ZStack {
+                            if let thumb = model.thumbnails[item.id] {
+                                Image(nsImage: thumb)
+                                    .resizable()
+                                    .scaledToFill()
+                            } else {
+                                Color.secondary.opacity(0.15)
+                            }
+                            if isCopied {
+                                Color(red: 14 / 255.0, green: 143 / 255.0, blue: 76 / 255.0).opacity(0.88)
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 51, alignment: .top)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(Color(nsColor: .separatorColor), lineWidth: 0.75)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("\(L10n.tr("history.card.copy")) \(timeStr)"))
+                } else {
+                    Color.clear
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 51)
+                }
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
+        .frame(width: 262)
+        .environment(\.locale, L10n.currentLocale)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var statusMenu: NSMenu?
     private var captureMenuItem: NSMenuItem?
     private var longCaptureMenuItem: NSMenuItem?
     private var pinClipboardMenuItem: NSMenuItem?
+    private var recentHeaderItem: NSMenuItem?
+    private var recentThumbnailsItem: NSMenuItem?
     private var historyMenuItem: NSMenuItem?
+    private var pinsSeparatorItem: NSMenuItem?
     private var restoreClickThroughItem: NSMenuItem?
     private var closeAllPinsItem: NSMenuItem?
     private var preferencesMenuItem: NSMenuItem?
     private var quitMenuItem: NSMenuItem?
+
+    private let recentModel = RecentMenuThumbnailsModel()
     private let hotKeyManager = GlobalHotKeyManager()
     private var hotKeyObserver: NSObjectProtocol?
     private var historyObserver: NSObjectProtocol?
     private var languageObserver: NSObjectProtocol?
+    private var statusFeedbackTask: Task<Void, Never>?
+
     private var activeOverlay: CaptureOverlayController?
     private var activeLongScreenshot: LongScreenshotController?
     private var pinControllers: [PinWindowController] = []
-    private var preferencesWindow: NSWindow?
+    private var preferencesController: PreferencesWindowController?
     private let preferencesModel = PreferencesModel()
     private var historyWindow: NSWindow?
     private let historyViewModel = HistoryViewModel()
+    private var welcomeController: WelcomeWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if ScreenCaptureService.hasScreenRecordingPermission() {
@@ -45,100 +136,147 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if ScreenCaptureService.hasAccessibilityPermission() {
             WeSnapSettings.shared.hasRequestedAccessibilityPermission = false
         }
+
         setupStatusBar()
         registerHotKeys()
+
         hotKeyObserver = NotificationCenter.default.addObserver(
             forName: .weSnapHotKeysDidChange,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
-                self?.registerHotKeys()
-            }
+            Task { @MainActor in self?.registerHotKeys() }
         }
         historyObserver = NotificationCenter.default.addObserver(
             forName: .weSnapHistoryDidChange,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
-                self?.updateHistoryMenuItem()
-            }
+            Task { @MainActor in self?.updateRecentMenuItems() }
         }
         languageObserver = NotificationCenter.default.addObserver(
             forName: .weSnapLanguageDidChange,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
-                self?.refreshLocalizedTitles()
-            }
+            Task { @MainActor in self?.refreshLocalizedTitles() }
         }
 
-        // Optional CLI flags for automation and quick launch.
-        if CommandLine.arguments.contains("--capture") {
+        // Optional CLI flags for automation, testing, and quick launch.
+        let args = CommandLine.arguments
+        if args.contains("--capture") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                self?.startCapture()
+                self?.startCapture(initialMode: .capture)
             }
-        } else if CommandLine.arguments.contains("--preferences") {
+        } else if args.contains("--long-capture") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                self?.startCapture(initialMode: .long)
+            }
+        } else if args.contains("--preferences") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-                self?.openPreferences()
+                let tab: PreferencesTab
+                if args.contains("--tab-shortcuts") { tab = .shortcuts }
+                else if args.contains("--tab-recognition") { tab = .recognition }
+                else if args.contains("--tab-permissions") { tab = .permissions }
+                else { tab = .general }
+                self?.openPreferences(selecting: tab)
             }
-        } else if CommandLine.arguments.contains("--history") {
+        } else if args.contains("--history") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
                 self?.openHistory()
+            }
+        } else if args.contains("--welcome") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                self?.showWelcomeWindow()
+            }
+        } else if !ScreenCaptureService.hasScreenRecordingPermission() {
+            // First launch without Screen Recording permission shows the Welcome onboarding window (06-settings-welcome.md).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                self?.showWelcomeWindow()
             }
         }
     }
 
+    // MARK: - Status Bar & Native NSMenu (05-menubar-history.md)
+
     private func setupStatusBar() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let btn = item.button {
-            btn.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "WeSnap")
-            btn.image?.isTemplate = true
-        }
+        restoreDefaultStatusIcon(on: item.button)
+
         let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.delegate = self
 
         let capItem = NSMenuItem(title: "", action: #selector(menuCapture), keyEquivalent: "")
         capItem.target = self
+        capItem.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: nil)
         menu.addItem(capItem)
         captureMenuItem = capItem
 
         let longItem = NSMenuItem(title: "", action: #selector(menuLongCapture), keyEquivalent: "")
         longItem.target = self
+        longItem.image = NSImage(systemSymbolName: "arrow.up.and.down.text.horizontal", accessibilityDescription: nil)
         menu.addItem(longItem)
         longCaptureMenuItem = longItem
 
         let pinClipItem = NSMenuItem(title: "", action: #selector(menuPinClipboard), keyEquivalent: "")
         pinClipItem.target = self
+        pinClipItem.image = NSImage(systemSymbolName: "pin", accessibilityDescription: nil)
         menu.addItem(pinClipItem)
         pinClipboardMenuItem = pinClipItem
 
+        menu.addItem(.separator())
+
+        let recentHeader = NSMenuItem.sectionHeader(title: L10n.tr("menu.recent"))
+        menu.addItem(recentHeader)
+        recentHeaderItem = recentHeader
+
+        let thumbMenuItem = NSMenuItem()
+        let thumbView = RecentMenuThumbnailsView(model: recentModel) { [weak self] selected in
+            self?.copyRecentThumbnailItem(selected)
+        }
+        let thumbHost = NSHostingView(rootView: thumbView)
+        thumbHost.frame = CGRect(x: 0, y: 0, width: 262, height: 59)
+        thumbMenuItem.view = thumbHost
+        menu.addItem(thumbMenuItem)
+        recentThumbnailsItem = thumbMenuItem
+
         let histItem = NSMenuItem(title: "", action: #selector(menuHistory), keyEquivalent: "")
         histItem.target = self
+        histItem.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
         menu.addItem(histItem)
         historyMenuItem = histItem
 
+        let pinSep = NSMenuItem.separator()
+        pinSep.isHidden = true
+        menu.addItem(pinSep)
+        pinsSeparatorItem = pinSep
+
         let restoreGhost = NSMenuItem(title: "", action: #selector(menuRestoreClickThrough), keyEquivalent: "")
         restoreGhost.target = self
+        restoreGhost.image = NSImage(systemSymbolName: "cursorarrow", accessibilityDescription: nil)
         restoreGhost.isHidden = true
         menu.addItem(restoreGhost)
         restoreClickThroughItem = restoreGhost
 
         let closePins = NSMenuItem(title: "", action: #selector(menuCloseAllPins), keyEquivalent: "")
         closePins.target = self
+        closePins.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
         closePins.isHidden = true
         menu.addItem(closePins)
         closeAllPinsItem = closePins
 
         menu.addItem(.separator())
+
         let prefsItem = NSMenuItem(title: "", action: #selector(menuPreferences), keyEquivalent: ",")
+        prefsItem.keyEquivalentModifierMask = [.command]
         prefsItem.target = self
+        prefsItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         menu.addItem(prefsItem)
         preferencesMenuItem = prefsItem
 
-        menu.addItem(.separator())
         let quitItem = NSMenuItem(title: "", action: #selector(menuQuit), keyEquivalent: "q")
+        quitItem.keyEquivalentModifierMask = [.command]
         quitItem.target = self
         menu.addItem(quitItem)
         quitMenuItem = quitItem
@@ -149,46 +287,110 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshLocalizedTitles()
     }
 
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        pinClipboardMenuItem?.isEnabled = hasClipboardImage()
+        updateRecentMenuItems()
+        updatePinMenuItems()
+    }
+
+    private func hasClipboardImage() -> Bool {
+        let pb = NSPasteboard.general
+        return pb.canReadObject(forClasses: [NSImage.self], options: nil)
+    }
+
+    private func copyRecentThumbnailItem(_ item: CaptureHistoryItem) {
+        guard let cg = CaptureHistoryStore.shared.loadCGImage(for: item) else { return }
+        ImageUtils.copyToPasteboard(cg)
+        recentModel.copiedItemID = item.id
+        flashStatusBarSuccess()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            self?.statusMenu?.cancelTracking()
+            self?.recentModel.copiedItemID = nil
+        }
+    }
+
+    private func updateRecentMenuItems() {
+        recentModel.refresh()
+        let isEmpty = recentModel.items.isEmpty
+        recentHeaderItem?.title = L10n.tr("menu.recent")
+        recentHeaderItem?.isHidden = isEmpty
+        recentThumbnailsItem?.isHidden = isEmpty
+    }
+
+    /// Flashes a green checkmark on the menu bar button for 1.4s after copy or save (02-capture.md).
+    func flashStatusBarSuccess() {
+        guard let btn = statusItem?.button else { return }
+        statusFeedbackTask?.cancel()
+        btn.wantsLayer = true
+        btn.layer?.backgroundColor = WSTheme.menuBarSuccessGreen.cgColor
+        btn.layer?.cornerRadius = 7
+        let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .bold)
+        let img = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Done")?.withSymbolConfiguration(cfg)
+        img?.isTemplate = false
+        btn.image = img
+        btn.contentTintColor = .white
+
+        statusFeedbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            guard !Task.isCancelled else { return }
+            self?.restoreDefaultStatusIcon(on: self?.statusItem?.button)
+        }
+    }
+
+    private func restoreDefaultStatusIcon(on button: NSStatusBarButton?) {
+        guard let btn = button else { return }
+        btn.wantsLayer = true
+        btn.layer?.backgroundColor = NSColor.clear.cgColor
+        btn.layer?.cornerRadius = 0
+        btn.contentTintColor = nil
+        let img = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "WeSnap")
+        img?.isTemplate = true
+        btn.image = img
+    }
+
     private func refreshLocalizedTitles() {
-        let settings = WeSnapSettings.shared
-        captureMenuItem?.title = L10n.tr("menu.capture", settings.captureHotKey.displayString)
-        longCaptureMenuItem?.title = L10n.tr("menu.long_capture", settings.longScreenshotHotKey.displayString)
+        captureMenuItem?.title = L10n.tr("menu.capture")
+        longCaptureMenuItem?.title = L10n.tr("menu.long_capture")
         pinClipboardMenuItem?.title = L10n.tr("menu.pin_clipboard")
+        recentHeaderItem?.title = L10n.tr("menu.recent")
+        historyMenuItem?.title = L10n.tr("menu.history")
+        restoreClickThroughItem?.title = L10n.tr("menu.restore_click_through")
+        closeAllPinsItem?.title = L10n.tr("menu.close_all_pins")
         preferencesMenuItem?.title = L10n.tr("menu.preferences")
         quitMenuItem?.title = L10n.tr("menu.quit")
-        updateHistoryMenuItem()
+        applyHotKeyEquivalentsToMenu()
+        updateRecentMenuItems()
         updatePinMenuItems()
-        preferencesWindow?.title = L10n.tr("window.preferences")
         historyWindow?.title = L10n.tr("window.history")
+    }
+
+    private func applyHotKeyEquivalentsToMenu() {
+        let settings = WeSnapSettings.shared
+        captureMenuItem?.keyEquivalent = settings.captureHotKey.menuKeyEquivalent
+        captureMenuItem?.keyEquivalentModifierMask = settings.captureHotKey.menuModifierFlags
+        longCaptureMenuItem?.keyEquivalent = settings.longScreenshotHotKey.menuKeyEquivalent
+        longCaptureMenuItem?.keyEquivalentModifierMask = settings.longScreenshotHotKey.menuModifierFlags
     }
 
     private func registerHotKeys() {
         let settings = WeSnapSettings.shared
         hotKeyManager.unregisterAll()
         hotKeyManager.register(settings.captureHotKey) { [weak self] in
-            self?.startCapture()
+            self?.startCapture(initialMode: .capture)
         }
         hotKeyManager.register(settings.longScreenshotHotKey) { [weak self] in
-            self?.startCapture(immediateLongScreenshotHint: true)
+            self?.startCapture(initialMode: .long)
         }
-        captureMenuItem?.title = L10n.tr("menu.capture", settings.captureHotKey.displayString)
-        longCaptureMenuItem?.title = L10n.tr("menu.long_capture", settings.longScreenshotHotKey.displayString)
+        applyHotKeyEquivalentsToMenu()
     }
 
-    func startCapture(immediateLongScreenshotHint: Bool = false) {
+    // MARK: - Capture & Long Capture
+
+    func startCapture(initialMode: CaptureMode = .capture) {
         guard activeOverlay == nil, activeLongScreenshot == nil else { return }
 
         if !ScreenCaptureService.hasScreenRecordingPermission() {
-            let settings = WeSnapSettings.shared
-            if !settings.hasRequestedScreenRecordingPermission {
-                // First-time request: let macOS show its own single native TCC dialog without stacking any custom alert.
-                settings.hasRequestedScreenRecordingPermission = true
-                preferencesModel.refresh()
-                ScreenCaptureService.requestScreenRecordingPermission()
-            } else {
-                // Already requested before (macOS won't re-show the native prompt): open Preferences inline permissions UI.
-                openPreferences(selecting: .models)
-            }
+            openPreferences(selecting: .permissions)
             return
         }
 
@@ -200,17 +402,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             do {
                 let display = try await ScreenCaptureService.captureActiveDisplay(excludingOwnPID: true)
-                let thresh = Float(WeSnapSettings.shared.privacyConfidenceThreshold)
-                let ctrl = CaptureOverlayController(
-                    display: display,
-                    privacyThreshold: thresh,
-                    autoStartLongScreenshot: immediateLongScreenshotHint
-                )
+                let ctrl = CaptureOverlayController(display: display, initialMode: initialMode)
                 ctrl.onFinish = { [weak self] in
                     self?.activeOverlay = nil
                 }
-                ctrl.onPinImage = { [weak self] img, frame in
-                    self?.showPin(image: img, frame: frame)
+                ctrl.onSuccessFeedback = { [weak self] in
+                    self?.flashStatusBarSuccess()
+                }
+                ctrl.onPinImage = { [weak self] img, frame, hasRoundedAlpha in
+                    self?.showPin(image: img, frame: frame, hasTransparentWindowCorners: hasRoundedAlpha)
                 }
                 ctrl.onStartLongScreenshot = { [weak self] disp, sel in
                     self?.startLongScreenshot(display: disp, rect: sel)
@@ -219,10 +419,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ctrl.show()
             } catch {
                 if ScreenCaptureService.isPermissionDeniedError(error) {
-                    // When TCC permission is already granted, userDeclined means the user dismissed macOS's
-                    // ScreenCaptureKit consent sheet; stay quiet instead of stacking another alert.
                     if !ScreenCaptureService.hasScreenRecordingPermission() {
-                        self.openPreferences(selecting: .models)
+                        self.openPreferences(selecting: .permissions)
                     }
                 } else {
                     NSApp.activate(ignoringOtherApps: true)
@@ -250,15 +448,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ls.onFinish = { [weak self] in
             self?.activeLongScreenshot = nil
         }
-        ls.onPinImage = { [weak self] img, frame in
-            self?.showPin(image: img, frame: frame)
+        ls.onSuccessFeedback = { [weak self] in
+            self?.flashStatusBarSuccess()
+        }
+        ls.onPinImage = { [weak self] img, frame, hasRoundedAlpha in
+            self?.showPin(image: img, frame: frame, hasTransparentWindowCorners: hasRoundedAlpha)
         }
         activeLongScreenshot = ls
         ls.start()
     }
 
-    private func showPin(image: CGImage, frame: CGRect) {
-        let pin = PinWindowController(image: image, initialFrame: frame)
+    // MARK: - Pins
+
+    private func showPin(image: CGImage, frame: CGRect, hasTransparentWindowCorners: Bool = false) {
+        let pin = PinWindowController(
+            image: image,
+            initialFrame: frame,
+            hasTransparentWindowCorners: hasTransparentWindowCorners
+        )
         pin.onClose = { [weak self] closed in
             self?.pinControllers.removeAll { $0 === closed }
             self?.updatePinMenuItems()
@@ -274,14 +481,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updatePinMenuItems() {
         let total = pinControllers.count
         let ghostCount = pinControllers.filter(\.isClickThrough).count
-        closeAllPinsItem?.isHidden = (total == 0)
-        closeAllPinsItem?.title = total > 0
-            ? L10n.tr("menu.close_all_pins_count", total)
-            : L10n.tr("menu.close_all_pins")
+        pinsSeparatorItem?.isHidden = (total == 0 && ghostCount == 0)
+
         restoreClickThroughItem?.isHidden = (ghostCount == 0)
-        restoreClickThroughItem?.title = ghostCount > 0
-            ? L10n.tr("menu.restore_click_through_count", ghostCount)
-            : L10n.tr("menu.restore_click_through")
+        restoreClickThroughItem?.title = L10n.tr("menu.restore_click_through")
+        restoreClickThroughItem?.badge = ghostCount > 0 ? NSMenuItemBadge(count: ghostCount) : nil
+
+        closeAllPinsItem?.isHidden = (total == 0)
+        closeAllPinsItem?.title = L10n.tr("menu.close_all_pins")
+        closeAllPinsItem?.badge = total > 0 ? NSMenuItemBadge(count: total) : nil
     }
 
     @objc private func menuRestoreClickThrough() {
@@ -297,59 +505,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func openPreferences(selecting tab: PreferencesTab? = nil) {
-        if let tab {
-            preferencesModel.selectedTab = tab
-        }
-        preferencesModel.refresh()
-        if let existing = preferencesWindow {
-            existing.title = L10n.tr("window.preferences")
-            resizePreferencesWindow(toContentHeight: preferencesModel.preferredContentHeight, animated: true)
-            existing.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+    // MARK: - Windows (Welcome, Preferences, History)
+
+    private func showWelcomeWindow() {
+        if let existing = welcomeController {
+            existing.show()
             return
         }
-        let initialHeight = preferencesModel.preferredContentHeight
-        let win = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 520, height: initialHeight),
-            styleMask: [.titled, .closable, .miniaturizable],
-            backing: .buffered,
-            defer: false
-        )
-        win.title = L10n.tr("window.preferences")
-        win.center()
-        win.isReleasedWhenClosed = false
-        win.contentView = NSHostingView(
-            rootView: PreferencesView(
-                model: preferencesModel,
-                onRelaunch: { Self.relaunchApp() },
-                onPreferredHeightChange: { [weak self] newHeight in
-                    self?.resizePreferencesWindow(toContentHeight: newHeight, animated: true)
-                }
-            )
-        )
-        win.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        preferencesWindow = win
+        let wc = WelcomeWindowController(onRelaunch: { Self.relaunchApp() })
+        welcomeController = wc
+        wc.show()
     }
 
-    private func resizePreferencesWindow(toContentHeight contentHeight: CGFloat, animated: Bool) {
-        guard let win = preferencesWindow else { return }
-        let targetContentRect = CGRect(origin: .zero, size: NSSize(width: 520, height: contentHeight))
-        var newFrame = win.frameRect(forContentRect: targetContentRect)
-        guard abs(newFrame.height - win.frame.height) > 0.5 else { return }
-        // Keep the top-left corner pinned like native macOS Preferences windows.
-        newFrame.origin.x = win.frame.origin.x
-        newFrame.origin.y = win.frame.maxY - newFrame.height
-        if let vf = (win.screen ?? NSScreen.main)?.visibleFrame {
-            if newFrame.minY < vf.minY + 8 {
-                newFrame.origin.y = vf.minY + 8
-            }
-            if newFrame.maxY > vf.maxY - 8 {
-                newFrame.origin.y = vf.maxY - newFrame.height - 8
-            }
+    private func openPreferences(selecting tab: PreferencesTab? = nil) {
+        if let existing = preferencesController {
+            existing.show(selecting: tab)
+            return
         }
-        win.setFrame(newFrame, display: true, animate: animated)
+        let pc = PreferencesWindowController(model: preferencesModel, onRelaunch: { Self.relaunchApp() })
+        preferencesController = pc
+        pc.show(selecting: tab)
     }
 
     private func openHistory() {
@@ -361,28 +536,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let win = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 760, height: 540),
+            contentRect: CGRect(x: 0, y: 0, width: 1080, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
+        win.minSize = NSSize(width: 760, height: 480)
+        win.toolbarStyle = .unified
         win.title = L10n.tr("window.history")
         win.center()
         win.isReleasedWhenClosed = false
         let root = HistoryWindowView(model: historyViewModel) { [weak self] cg in
             self?.pinImageCentered(cg)
         }
-        win.contentView = NSHostingView(rootView: root)
+        let host = NSHostingView(rootView: root)
+        host.sceneBridgingOptions = [.toolbars, .title]
+        win.contentView = host
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         historyWindow = win
-    }
-
-    private func updateHistoryMenuItem() {
-        let count = CaptureHistoryStore.shared.allItems().count
-        historyMenuItem?.title = count > 0
-            ? L10n.tr("menu.history_count", count)
-            : L10n.tr("menu.history")
     }
 
     private func pinImageCentered(_ cg: CGImage) {
@@ -395,8 +567,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showPin(image: cg, frame: rect)
     }
 
-    @objc private func menuCapture() { startCapture() }
-    @objc private func menuLongCapture() { startCapture(immediateLongScreenshotHint: true) }
+    @objc private func menuCapture() { startCapture(initialMode: .capture) }
+    @objc private func menuLongCapture() { startCapture(initialMode: .long) }
     @objc private func menuHistory() { openHistory() }
     @objc private func menuPreferences() { openPreferences() }
     @objc private func menuQuit() { NSApp.terminate(nil) }

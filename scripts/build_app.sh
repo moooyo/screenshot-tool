@@ -33,6 +33,13 @@ for res_bundle in "$BIN_DIR"/*.bundle; do
   fi
 done
 
+# Copy preview assets directly into Contents/Resources so Bundle.main lookups always succeed.
+for asset in redaction-preview@2x.png redaction-preview.json; do
+  if [[ -f "$REPO_ROOT/Sources/WeSnapCore/Resources/$asset" ]]; then
+    cp "$REPO_ROOT/Sources/WeSnapCore/Resources/$asset" "$OUT_APP/Contents/Resources/$asset"
+  fi
+done
+
 # Bundle English & Simplified Chinese localization files into standard macOS .lproj directories.
 for lang in en zh-Hans; do
   mkdir -p "$OUT_APP/Contents/Resources/${lang}.lproj"

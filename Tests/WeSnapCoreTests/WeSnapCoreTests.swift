@@ -109,16 +109,16 @@ struct WeSnapCoreTests {
     func testAnnotationRenderer() {
         let base = Self.makeSyntheticChatImage()
         let items: [AnnotationItem] = [
-            AnnotationItem(tool: .rectangle, color: .wechatRed, lineWidth: 4, startPoint: CGPoint(x: 50, y: 50), endPoint: CGPoint(x: 200, y: 150)),
-            AnnotationItem(tool: .ellipse, color: .wechatBlue, lineWidth: 4, startPoint: CGPoint(x: 220, y: 60), endPoint: CGPoint(x: 340, y: 140)),
-            AnnotationItem(tool: .arrow, color: .wechatGreen, lineWidth: 5, startPoint: CGPoint(x: 100, y: 200), endPoint: CGPoint(x: 300, y: 260)),
-            AnnotationItem(tool: .pen, color: .wechatOrange, lineWidth: 3, points: [CGPoint(x: 400, y: 100), CGPoint(x: 450, y: 130), CGPoint(x: 500, y: 110)]),
-            AnnotationItem(tool: .highlighter, color: .wechatYellow, lineWidth: 4, points: [CGPoint(x: 100, y: 300), CGPoint(x: 350, y: 300)]),
-            AnnotationItem(tool: .counter, color: .wechatRed, lineWidth: 4, startPoint: CGPoint(x: 600, y: 120), counterNumber: 1),
-            AnnotationItem(tool: .text, color: .wechatRed, lineWidth: 4, startPoint: CGPoint(x: 620, y: 200), text: "Check"),
+            AnnotationItem(tool: .rectangle, color: .inkRed, lineWidth: 4.5, startPoint: CGPoint(x: 50, y: 50), endPoint: CGPoint(x: 200, y: 150)),
+            AnnotationItem(tool: .ellipse, color: .inkBlue, lineWidth: 4.5, startPoint: CGPoint(x: 220, y: 60), endPoint: CGPoint(x: 340, y: 140)),
+            AnnotationItem(tool: .arrow, color: .inkGreen, lineWidth: 4.5, startPoint: CGPoint(x: 100, y: 200), endPoint: CGPoint(x: 300, y: 260)),
+            AnnotationItem(tool: .pen, color: .inkOrange, lineWidth: 2.5, points: [CGPoint(x: 400, y: 100), CGPoint(x: 450, y: 130), CGPoint(x: 500, y: 110)]),
+            AnnotationItem(tool: .highlighter, color: .inkYellow, lineWidth: 21, points: [CGPoint(x: 100, y: 300), CGPoint(x: 350, y: 300)]),
+            AnnotationItem(tool: .counter, color: .inkRed, lineWidth: 28, startPoint: CGPoint(x: 600, y: 120), counterNumber: 1),
+            AnnotationItem(tool: .text, color: .inkRed, lineWidth: 20, startPoint: CGPoint(x: 620, y: 200), text: "Check"),
             AnnotationItem(tool: .mosaic, startPoint: CGPoint(x: 24, y: 80), endPoint: CGPoint(x: 72, y: 128)),
             AnnotationItem(tool: .blur, startPoint: CGPoint(x: 24, y: 204), endPoint: CGPoint(x: 72, y: 252)),
-            AnnotationItem(tool: .solidMask, color: .darkInk, startPoint: CGPoint(x: 24, y: 445), endPoint: CGPoint(x: 72, y: 493)),
+            AnnotationItem(tool: .solidMask, color: .inkBlack, startPoint: CGPoint(x: 24, y: 445), endPoint: CGPoint(x: 72, y: 493)),
         ]
         let out = AnnotationRenderer.render(baseImage: base, annotations: items)
         #expect(out.width == base.width)
@@ -245,7 +245,7 @@ struct WeSnapCoreTests {
         #expect(nicknames.allSatisfy { $0.enabled })
         // General chatText stays disabled by default, while sensitive Code/ID regions are enabled by default.
         #expect(regions.filter { $0.category == .chatText }.allSatisfy { !$0.enabled })
-        #expect(regions.filter { $0.category == .sensitiveId }.allSatisfy { $0.enabled })
+        #expect(regions.filter { $0.category == .codeOrID }.allSatisfy { $0.enabled })
     }
 
     @Test("OCREngine CoreML recognizes Chinese & digits end-to-end")
@@ -372,7 +372,7 @@ struct WeSnapCoreTests {
 
         #expect(L10n.tr("prefs.tab.general", language: .zhHans) == "通用")
         #expect(L10n.tr("prefs.tab.general", language: .en) == "General")
-        #expect(L10n.tr("menu.capture", language: .zhHans, "⌘⇧A") == "截取屏幕 (⌘⇧A)")
+        #expect(L10n.tr("menu.capture", language: .zhHans) == "截图")
 
         let suiteName = "com.moooyo.wesnap.test.lang.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -397,5 +397,189 @@ struct WeSnapCoreTests {
         #expect(!ScreenCaptureService.isPermissionDeniedError(ScreenCaptureError.noDisplayFound))
         let other = NSError(domain: NSCocoaErrorDomain, code: 1)
         #expect(!ScreenCaptureService.isPermissionDeniedError(other))
+    }
+
+    @Test("CaptureToolbarLayout places toolbar below, above, or inside and clamps horizontal edges")
+    func testCaptureToolbarLayout() {
+        let screen = CGSize(width: 1440, height: 900)
+        // Below placement
+        let selCenter = CGRect(x: 400, y: 200, width: 500, height: 300)
+        let below = CaptureToolbarLayout.compute(selection: selCenter, screenSize: screen, safeTop: 32, safeBottom: 60)
+        #expect(below.placement == .below)
+        #expect(below.toolbarOrigin.x == CGFloat(900 - 632))
+        #expect(below.toolbarOrigin.y == 514.0)
+        #expect(below.stripY == 564.0)
+
+        // Above placement (selection reaches near bottom)
+        let selBottom = CGRect(x: 400, y: 300, width: 500, height: 550)
+        let above = CaptureToolbarLayout.compute(selection: selBottom, screenSize: screen, safeTop: 32, safeBottom: 60)
+        #expect(above.placement == .above)
+        #expect(above.toolbarOrigin.y == CGFloat(300 - 56))
+        #expect(above.stripY == above.toolbarOrigin.y - 46.0)
+
+        // Inside placement (selection spans nearly full screen height)
+        let selFull = CGRect(x: 100, y: 40, width: 1200, height: 830)
+        let inside = CaptureToolbarLayout.compute(selection: selFull, screenSize: screen, safeTop: 32, safeBottom: 60)
+        #expect(inside.placement == .inside)
+        #expect(inside.toolbarOrigin.y == min(CGFloat(900 - 60 - 86), CGFloat(870 - 92)))
+        #expect(inside.stripY == inside.toolbarOrigin.y - 46.0)
+
+        // Left clamping when selection is narrow on the left edge
+        let selLeft = CGRect(x: 20, y: 200, width: 100, height: 100)
+        let clampedLeft = CaptureToolbarLayout.compute(selection: selLeft, screenSize: screen, safeTop: 32, safeBottom: 60)
+        #expect(clampedLeft.toolbarOrigin.x == 12.0)
+
+        // Right clamping when selection exceeds right margin
+        let selRight = CGRect(x: 1400, y: 200, width: 40, height: 100)
+        let clampedRight = CaptureToolbarLayout.compute(selection: selRight, screenSize: screen, safeTop: 32, safeBottom: 60)
+        #expect(clampedRight.toolbarOrigin.x == CGFloat(1440 - 632 - 12))
+    }
+
+    @Test("HistoryGridLayout computes justified full rows, unfilled last rows, and clamped extreme ratios")
+    func testHistoryGridLayout() {
+        let items = [
+            HistoryLayoutItem(id: UUID(), aspectRatio: 1.5),
+            HistoryLayoutItem(id: UUID(), aspectRatio: 1.5),
+            HistoryLayoutItem(id: UUID(), aspectRatio: 1.5),
+            HistoryLayoutItem(id: UUID(), aspectRatio: 1.5),
+            HistoryLayoutItem(id: UUID(), aspectRatio: 1.0),
+        ]
+        // W = 1000, gap = 16, maxH = 172 -> first 4 items sum ratio 6.0 -> h = (1000 - 48)/6 = 158.67 <= 172 (full row)
+        // 5th item alone -> unfilled last row with h = 172
+        let rows = HistoryGridLayout.layoutRows(items: items, availableWidth: 1000)
+        #expect(rows.count == 2)
+        #expect(rows[0].isFullRow)
+        #expect(rows[0].cells.count == 4)
+        #expect(rows[0].height <= 172)
+        let row0Width = rows[0].cells.map(\.width).reduce(0, +) + 16 * 3
+        #expect(abs(row0Width - 1000) < 0.01)
+
+        #expect(!rows[1].isFullRow)
+        #expect(rows[1].cells.count == 1)
+        #expect(rows[1].height == 172)
+        #expect(abs(rows[1].cells[0].width - 172) < 0.01)
+
+        // Extreme wide (10.0 -> clamped to 4.0) and extreme narrow (0.1 -> clamped to 0.5)
+        let extremes = [
+            HistoryLayoutItem(id: UUID(), aspectRatio: 10.0),
+            HistoryLayoutItem(id: UUID(), aspectRatio: 0.1),
+        ]
+        let extRows = HistoryGridLayout.layoutRows(items: extremes, availableWidth: 1000)
+        #expect(extRows.count == 1)
+        #expect(abs(extRows[0].cells[0].width / extRows[0].cells[0].height - 4.0) < 0.01)
+        #expect(abs(extRows[0].cells[1].width / extRows[0].cells[1].height - 0.5) < 0.01)
+    }
+
+    @Test("OCRTextFormatter joins CJK, Latin, mixed, and multi-paragraph lines accurately")
+    func testOCRTextFormatter() {
+        let lines = [
+            OCRLine(text: "你好世界", confidence: 0.99, rect: .zero, paragraphIndex: 0),
+            OCRLine(text: "欢迎使用", confidence: 0.99, rect: .zero, paragraphIndex: 0),
+            OCRLine(text: "Hello", confidence: 0.99, rect: .zero, paragraphIndex: 1),
+            OCRLine(text: "World", confidence: 0.99, rect: .zero, paragraphIndex: 1),
+            OCRLine(text: "使用WeSnap", confidence: 0.99, rect: .zero, paragraphIndex: 2),
+            OCRLine(text: "截图工具", confidence: 0.99, rect: .zero, paragraphIndex: 2),
+            OCRLine(text: "中文结尾", confidence: 0.99, rect: .zero, paragraphIndex: 3),
+            OCRLine(text: "English", confidence: 0.99, rect: .zero, paragraphIndex: 3),
+        ]
+        let byPara = OCRTextFormatter.format(lines: lines, byParagraph: true)
+        #expect(byPara == "你好世界欢迎使用\n\nHello World\n\n使用WeSnap 截图工具\n\n中文结尾 English")
+
+        let byLine = OCRTextFormatter.format(lines: lines, byParagraph: false)
+        #expect(byLine.split(separator: "\n").count == 8)
+    }
+
+    @Test("PrivacySensitivity maps 12 levels <-> thresholds losslessly with default 0.55 at level 5")
+    func testPrivacySensitivityRoundTrip() {
+        #expect(PrivacySensitivity.level(forThreshold: 0.55) == 5)
+        #expect(PrivacySensitivity.threshold(forLevel: 5) == 0.55)
+        for lvl in 0..<PrivacySensitivity.levelCount {
+            let thr = PrivacySensitivity.threshold(forLevel: lvl)
+            #expect(PrivacySensitivity.level(forThreshold: thr) == lvl)
+        }
+    }
+
+    @Test("AnnotationCoordinateShift translates annotations and privacy regions when selection origin moves")
+    func testAnnotationCoordinateShift() {
+        let rectItem = AnnotationItem(tool: .rectangle, startPoint: CGPoint(x: 100, y: 200), endPoint: CGPoint(x: 300, y: 400))
+        let penItem = AnnotationItem(tool: .pen, points: [CGPoint(x: 50, y: 60), CGPoint(x: 80, y: 90)])
+        let reg = PrivacyRegion(category: .avatar, score: 0.9, rect: CGRect(x: 40, y: 50, width: 20, height: 20))
+
+        // Selection top-left moves right by +10pt and down by +15pt at 2x scale -> subtract (20, 30) px
+        let shifted = AnnotationCoordinateShift.translate(
+            annotations: [rectItem, penItem],
+            privacyRegions: [reg],
+            selectionOriginDeltaPoints: CGPoint(x: 10, y: 15),
+            scaleFactor: 2.0
+        )
+        #expect(shifted.annotations[0].startPoint == CGPoint(x: 80, y: 170))
+        #expect(shifted.annotations[0].endPoint == CGPoint(x: 280, y: 370))
+        #expect(shifted.annotations[1].points == [CGPoint(x: 30, y: 30), CGPoint(x: 60, y: 60)])
+        #expect(shifted.privacyRegions[0].rect == CGRect(x: 20, y: 20, width: 20, height: 20))
+    }
+
+    @Test("AnnotationUndoStack supports draw, move, restyle, and delete with full undo/redo")
+    func testAnnotationUndoStack() {
+        var stack = AnnotationUndoStack()
+        #expect(!stack.canUndo && !stack.canRedo)
+        #expect(stack.nextCounter == 1)
+
+        // 1. Draw
+        let item = AnnotationItem(tool: .rectangle, color: .inkRed, lineWidth: 4.5, startPoint: CGPoint(x: 10, y: 10), endPoint: CGPoint(x: 50, y: 50))
+        stack.commit { $0.append(item) }
+        #expect(stack.items.count == 1)
+
+        // 2. Move
+        let beforeMove = stack.items
+        stack.replaceInPlace { $0[0] = $0[0].translated(by: CGPoint(x: 20, y: 30)) }
+        stack.commit(fromSnapshot: beforeMove)
+        #expect(stack.items[0].startPoint == CGPoint(x: 30, y: 40))
+
+        // 3. Restyle (color)
+        stack.commit { $0[0].color = .inkBlue }
+        #expect(stack.items[0].color == .inkBlue)
+
+        // 4. Delete
+        stack.commit { $0.removeAll() }
+        #expect(stack.items.isEmpty)
+
+        // Undo 4 steps
+        let u1 = stack.undo(); #expect(u1) // undo delete
+        #expect(stack.items.count == 1 && stack.items[0].color == .inkBlue)
+        let u2 = stack.undo(); #expect(u2) // undo color
+        #expect(stack.items[0].color == .inkRed)
+        let u3 = stack.undo(); #expect(u3) // undo move
+        #expect(stack.items[0].startPoint == CGPoint(x: 10, y: 10))
+        let u4 = stack.undo(); #expect(u4) // undo draw
+        #expect(stack.items.isEmpty)
+        #expect(!stack.canUndo)
+
+        // Redo 4 steps
+        let r1 = stack.redo(); #expect(r1) // draw
+        let r2 = stack.redo(); #expect(r2) // move
+        let r3 = stack.redo(); #expect(r3) // color
+        #expect(stack.items[0].color == .inkBlue && stack.items[0].startPoint == CGPoint(x: 30, y: 40))
+        let r4 = stack.redo(); #expect(r4) // delete
+        #expect(stack.items.isEmpty)
+    }
+
+    @Test("WeSnapSettings distinguishes unset privacyCategories from explicitly empty array")
+    func testPrivacyCategoriesUnsetVsEmpty() {
+        let suite = "com.moooyo.wesnap.test.privcat.\(UUID().uuidString)"
+        let ud = UserDefaults(suiteName: suite)!
+        defer { ud.removePersistentDomain(forName: suite) }
+
+        let settings = WeSnapSettings(defaults: ud)
+        #expect(settings.privacyCategories == PrivacyCategory.defaultEnabled)
+        #expect(settings.redactionStyle == .mosaic)
+
+        settings.privacyCategories = []
+        #expect(settings.privacyCategories.isEmpty)
+
+        settings.privacyCategories = [.avatar, .chatText]
+        #expect(settings.privacyCategories == [.avatar, .chatText])
+
+        settings.redactionStyle = .blur
+        #expect(settings.redactionStyle == .blur)
     }
 }

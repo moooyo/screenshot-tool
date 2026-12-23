@@ -1,35 +1,52 @@
 import AppKit
 import CoreGraphics
+import QuartzCore
 import WeSnapCore
 
-/// High-frame-rate flipped AppKit canvas handling window snapping, pixel magnifier,
-/// selection resizing, live vector/redaction drawing, drag-select OCR lines, and interactive privacy overlays.
-final class CaptureCanvasView: NSView {
+/// High-frame-rate flipped AppKit canvas managing:
+/// - Layer-backed dimming scrim & spring-animated green corner brackets (`CAShapeLayer`)
+/// - Whole-edge + corner resize hit-testing (9pt tolerance, corners prioritized)
+/// - Custom crosshair & circular 132pt sRGB pixel magnifier loupe + color copy (`C`)
+/// - Live vector/redaction drawing using the exact same `AnnotationRenderer` path as export
+/// - Annotation selection box, drag-to-move, and mouseUp inline IME-safe text input
+/// - Interactive OCR line highlights & QR bounding boxes
+final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     let state: CaptureSessionState
-    var onSelectionChanged: (() -> Void)?
+    var onStateChanged: (() -> Void)?
     var onDoubleClickCopy: (() -> Void)?
-    var onAutoStartLongScreenshot: (() -> Void)?
 
     private enum DragMode {
         case none
         case creatingSelection(origin: CGPoint)
-        case movingSelection(startMouse: CGPoint, origRect: CGRect)
-        case resizingSelection(handle: Handle, origRect: CGRect)
-        case drawingAnnotation
+        case movingSelection(startMouse: CGPoint, lastRect: CGRect)
+        case resizingSelection(handle: Handle, origRect: CGRect, lastRect: CGRect)
+        case drawingAnnotation(startViewPt: CGPoint, isPrivacyToggleCandidate: Bool)
+        case movingAnnotation(id: UUID, startPx: CGPoint, snapshot: [AnnotationItem])
         case marqueeSelectingOCR(origin: CGPoint, additive: Bool)
     }
 
-    private enum Handle: CaseIterable {
+    private enum Handle {
         case tl, t, tr, r, br, b, bl, l
     }
 
+    // Layer-backed chrome for Core Animation window-snap spring glides
+    private let scrimLayer = CAShapeLayer()
+    private let borderLayer = CAShapeLayer()
+    private let cornersLayer = CAShapeLayer()
+    private let gripsLayer = CAShapeLayer()
+    private var lastAnimatedChromeRect: CGRect?
+    private var lastAnimatedChromeRadius: CGFloat = 0
+
     private var dragMode: DragMode = .none
-    private var mouseLocation: CGPoint = .zero
+    private(set) var mouseLocation: CGPoint = .zero
     private var initialMouseLocation: CGPoint?
     private var hasMovedMouse: Bool = false
     private var isMouseInside: Bool = false
+    private var cursorHidden: Bool = false
+
     private var activeDraftAnnotation: AnnotationItem?
     private var ocrMarqueeRect: CGRect?
+    private var pendingTextClick: (viewPt: CGPoint, pixelPt: CGPoint)?
     private var activeTextField: NSTextField?
     private var activeTextOriginPx: CGPoint = .zero
     private var trackingAreaRef: NSTrackingArea?
@@ -43,10 +60,78 @@ final class CaptureCanvasView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
+        setupChromeLayers()
     }
 
-    /// Records the launch pointer position without snapping a window yet;
-    /// window snapping and the magnifier begin only once the user moves the pointer.
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    private func setupChromeLayers() {
+        scrimLayer.fillRule = .evenOdd
+        scrimLayer.fillColor = WSTheme.captureScrimNS.cgColor
+        scrimLayer.frame = bounds
+        scrimLayer.zPosition = -10
+
+        borderLayer.fillColor = nil
+        borderLayer.strokeColor = NSColor.white.withAlphaComponent(0.85).cgColor
+        borderLayer.lineWidth = 1.0 / max(1, state.display.scaleFactor)
+        borderLayer.frame = bounds
+        borderLayer.zPosition = 20
+
+        cornersLayer.fillColor = nil
+        cornersLayer.strokeColor = WSTheme.selectionGreenNS.cgColor
+        cornersLayer.lineWidth = 3.5
+        cornersLayer.lineCap = .round
+        cornersLayer.shadowColor = NSColor.black.cgColor
+        cornersLayer.shadowOpacity = 0.45
+        cornersLayer.shadowRadius = 1.0
+        cornersLayer.shadowOffset = .zero
+        cornersLayer.frame = bounds
+        cornersLayer.zPosition = 22
+
+        gripsLayer.fillColor = NSColor.white.cgColor
+        gripsLayer.shadowColor = NSColor.black.cgColor
+        gripsLayer.shadowOpacity = 0.35
+        gripsLayer.shadowRadius = 1.5
+        gripsLayer.shadowOffset = .zero
+        gripsLayer.frame = bounds
+        gripsLayer.zPosition = 23
+
+        layer?.addSublayer(scrimLayer)
+        layer?.addSublayer(borderLayer)
+        layer?.addSublayer(cornersLayer)
+        layer?.addSublayer(gripsLayer)
+    }
+
+    override func layout() {
+        super.layout()
+        scrimLayer.frame = bounds
+        borderLayer.frame = bounds
+        cornersLayer.frame = bounds
+        gripsLayer.frame = bounds
+        syncChromeLayers(animated: false)
+    }
+
+    // MARK: - Cursor Management
+
+    func updateCursorVisibility() {
+        let shouldHide = isMouseInside && state.stage == .selecting
+        if shouldHide && !cursorHidden {
+            NSCursor.hide()
+            cursorHidden = true
+        } else if !shouldHide && cursorHidden {
+            NSCursor.unhide()
+            cursorHidden = false
+        }
+    }
+
+    func restoreSystemCursorIfNeeded() {
+        if cursorHidden {
+            NSCursor.unhide()
+            cursorHidden = false
+        }
+    }
+
+    /// Records launch pointer without snapping yet; snapping & loupe activate on first pointer movement.
     func syncInitialMousePosition() {
         let globalMouse = NSEvent.mouseLocation
         let sf = state.display.screenFrame
@@ -58,10 +143,48 @@ final class CaptureCanvasView: NSView {
             isMouseInside = true
             mouseLocation = local
         }
+        updateCursorVisibility()
+        syncChromeLayers(animated: false)
         needsDisplay = true
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+    /// Samples the current pixel color under the pointer as `#RRGGBB` in sRGB.
+    func currentPointerColorHex() -> (hex: String, nsColor: NSColor, pixelPoint: (Int, Int))? {
+        let s = state.display.scaleFactor
+        let img = state.display.image
+        let pxX = max(0, min(img.width - 1, Int((mouseLocation.x * s).rounded())))
+        let pxY = max(0, min(img.height - 1, Int((mouseLocation.y * s).rounded())))
+        guard let pixelCrop = img.cropping(to: CGRect(x: pxX, y: pxY, width: 1, height: 1)) else {
+            return nil
+        }
+        var rgba = [UInt8](repeating: 0, count: 4)
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &rgba,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: srgb,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.draw(pixelCrop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let hex = String(format: "#%02X%02X%02X", rgba[0], rgba[1], rgba[2])
+        let col = NSColor(
+            srgbRed: CGFloat(rgba[0]) / 255.0,
+            green: CGFloat(rgba[1]) / 255.0,
+            blue: CGFloat(rgba[2]) / 255.0,
+            alpha: 1.0
+        )
+        return (hex, col, (pxX, pxY))
+    }
+
+    func copyPointerColorHex() {
+        guard state.stage == .selecting, let info = currentPointerColorHex() else { return }
+        ImageUtils.copyTextToPasteboard(info.hex)
+        state.showCopiedColorFeedback(info.hex)
+        needsDisplay = true
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -76,6 +199,10 @@ final class CaptureCanvasView: NSView {
         trackingAreaRef = ta
     }
 
+    // MARK: - Inline Text Input
+
+    var isEditingText: Bool { activeTextField != nil }
+
     func commitPendingTextIfNeeded() {
         guard let tf = activeTextField else { return }
         let txt = tf.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -84,15 +211,217 @@ final class CaptureCanvasView: NSView {
         if !txt.isEmpty {
             let item = AnnotationItem(
                 tool: .text,
-                color: state.strokeColor,
-                lineWidth: state.lineWidth,
+                color: state.color(for: .text),
+                lineWidth: state.pixelWidth(for: .text),
                 startPoint: activeTextOriginPx,
                 endPoint: activeTextOriginPx,
                 text: txt
             )
             state.addAnnotation(item)
+            onStateChanged?()
         }
+        window?.makeFirstResponder(self)
         needsDisplay = true
+    }
+
+    private func beginInlineTextInput(atViewPoint pt: CGPoint, selectionPixelPoint px: CGPoint) {
+        let color = state.color(for: .text)
+        let fontSizePt = state.pixelWidth(for: .text) / max(1, state.display.scaleFactor)
+        let boxH = max(32, fontSizePt + 14)
+        let boxW = min(max(160, bounds.width - pt.x - 16), 300)
+
+        let tf = NSTextField(frame: CGRect(x: pt.x - 6, y: pt.y - 6, width: boxW, height: boxH))
+        tf.font = NSFont.systemFont(ofSize: fontSizePt, weight: .bold)
+        tf.textColor = color.nsColor
+        tf.drawsBackground = true
+        tf.backgroundColor = (color == .inkWhite)
+            ? NSColor(srgbRed: 0x1C / 255.0, green: 0x1C / 255.0, blue: 0x1E / 255.0, alpha: 0.86)
+            : NSColor.white.withAlphaComponent(0.86)
+        tf.isBordered = false
+        tf.focusRingType = .none
+        tf.wantsLayer = true
+        tf.layer?.cornerRadius = 9
+        tf.layer?.borderWidth = 1.5
+        tf.layer?.borderColor = WSTheme.selectionGreenNS.cgColor
+        tf.layer?.masksToBounds = true
+        tf.delegate = self
+
+        addSubview(tf)
+        activeTextField = tf
+        activeTextOriginPx = px
+        window?.makeFirstResponder(tf)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            if textView.hasMarkedText() {
+                return false
+            }
+            commitPendingTextIfNeeded()
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            commitPendingTextIfNeeded()
+            return true
+        }
+        return false
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        commitPendingTextIfNeeded()
+    }
+
+    // MARK: - Chrome Layer Sync & Spring Animation
+
+    func syncChromeLayers(animated: Bool) {
+        let activeRect: CGRect?
+        let cornerRadius: CGFloat
+        let showGrips: Bool
+
+        if let sel = state.selectionRect, sel.width >= 2, sel.height >= 2 {
+            activeRect = sel
+            cornerRadius = state.snappedWindowRadius
+            showGrips = (state.stage == .editing)
+        } else if let win = state.hoveredWindow {
+            activeRect = win.frame
+            cornerRadius = win.isClippedByDisplay ? 0 : ScreenCaptureService.defaultWindowCornerRadius
+            showGrips = false
+        } else {
+            activeRect = nil
+            cornerRadius = 0
+            showGrips = false
+        }
+
+        let scrimPath = makeScrimPath(hole: activeRect, radius: cornerRadius)
+        let borderPath = activeRect.map { makeBorderPath(rect: $0, radius: cornerRadius) }
+        let cornersPath = activeRect.map { makeCornersPath(rect: $0, radius: cornerRadius) }
+        let gripsPath = (showGrips ? activeRect : nil).map { makeGripsPath(rect: $0) }
+
+        let shouldAnimate = animated
+            && activeRect != nil
+            && lastAnimatedChromeRect != nil
+            && activeRect != lastAnimatedChromeRect
+
+        if shouldAnimate && !WSTheme.reduceMotion {
+            animatePath(on: scrimLayer, to: scrimPath)
+            if let bp = borderPath { animatePath(on: borderLayer, to: bp) }
+            if let cp = cornersPath { animatePath(on: cornersLayer, to: cp) }
+        } else if shouldAnimate && WSTheme.reduceMotion {
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.14)
+            scrimLayer.path = scrimPath
+            borderLayer.path = borderPath
+            cornersLayer.path = cornersPath
+            CATransaction.commit()
+        } else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            scrimLayer.path = scrimPath
+            borderLayer.path = borderPath
+            cornersLayer.path = cornersPath
+            CATransaction.commit()
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gripsLayer.path = gripsPath
+        CATransaction.commit()
+
+        lastAnimatedChromeRect = activeRect
+        lastAnimatedChromeRadius = cornerRadius
+    }
+
+    private func animatePath(on shapeLayer: CAShapeLayer, to newPath: CGPath) {
+        let fromPath = shapeLayer.presentation()?.path ?? shapeLayer.path
+        shapeLayer.path = newPath
+        guard let fromPath else { return }
+        let anim = CASpringAnimation(keyPath: "path")
+        anim.fromValue = fromPath
+        anim.toValue = newPath
+        anim.mass = 1.0
+        anim.stiffness = 380
+        anim.damping = 30
+        anim.duration = 0.26
+        shapeLayer.add(anim, forKey: "snapGlide")
+    }
+
+    private func makeScrimPath(hole: CGRect?, radius: CGFloat) -> CGPath {
+        let p = CGMutablePath()
+        p.addRect(bounds)
+        if let r = hole, r.width >= 2, r.height >= 2 {
+            let cr = min(radius, min(r.width, r.height) / 2)
+            if cr > 0.5 {
+                p.addPath(CGPath(roundedRect: r, cornerWidth: cr, cornerHeight: cr, transform: nil))
+            } else {
+                p.addRect(r)
+            }
+        }
+        return p
+    }
+
+    private func makeBorderPath(rect: CGRect, radius: CGFloat) -> CGPath {
+        let cr = min(radius, min(rect.width, rect.height) / 2)
+        if cr > 0.5 {
+            return CGPath(roundedRect: rect, cornerWidth: cr, cornerHeight: cr, transform: nil)
+        }
+        return CGPath(rect: rect, transform: nil)
+    }
+
+    /// Four rounded corner brackets centered 3pt outside the selection (02-capture.md).
+    private func makeCornersPath(rect: CGRect, radius: CGFloat) -> CGPath {
+        let p = CGMutablePath()
+        let out = rect.insetBy(dx: -3, dy: -3)
+        let arcR = radius + 3
+        let maxArc = min(out.width, out.height) / 2
+        let R = min(arcR, maxArc)
+        let L = min(13, max(4, min(rect.width, rect.height) / 3 - arcR))
+
+        // Top-left
+        p.move(to: CGPoint(x: out.minX, y: out.minY + R + L))
+        p.addLine(to: CGPoint(x: out.minX, y: out.minY + R))
+        p.addArc(center: CGPoint(x: out.minX + R, y: out.minY + R), radius: R, startAngle: .pi, endAngle: -.pi / 2, clockwise: false)
+        p.addLine(to: CGPoint(x: out.minX + R + L, y: out.minY))
+
+        // Top-right
+        p.move(to: CGPoint(x: out.maxX - R - L, y: out.minY))
+        p.addLine(to: CGPoint(x: out.maxX - R, y: out.minY))
+        p.addArc(center: CGPoint(x: out.maxX - R, y: out.minY + R), radius: R, startAngle: -.pi / 2, endAngle: 0, clockwise: false)
+        p.addLine(to: CGPoint(x: out.maxX, y: out.minY + R + L))
+
+        // Bottom-right
+        p.move(to: CGPoint(x: out.maxX, y: out.maxY - R - L))
+        p.addLine(to: CGPoint(x: out.maxX, y: out.maxY - R))
+        p.addArc(center: CGPoint(x: out.maxX - R, y: out.maxY - R), radius: R, startAngle: 0, endAngle: .pi / 2, clockwise: false)
+        p.addLine(to: CGPoint(x: out.maxX - R - L, y: out.maxY))
+
+        // Bottom-left
+        p.move(to: CGPoint(x: out.minX + R + L, y: out.maxY))
+        p.addLine(to: CGPoint(x: out.minX + R, y: out.maxY))
+        p.addArc(center: CGPoint(x: out.minX + R, y: out.maxY - R), radius: R, startAngle: .pi / 2, endAngle: .pi, clockwise: false)
+        p.addLine(to: CGPoint(x: out.minX, y: out.maxY - R - L))
+
+        return p
+    }
+
+    /// Four 26 × 4 white edge midpoint grip pills 1pt outside each edge (02-capture.md).
+    private func makeGripsPath(rect: CGRect) -> CGPath {
+        let p = CGMutablePath()
+        let len: CGFloat = 26
+        let thick: CGFloat = 4
+        let gap: CGFloat = 1
+        if rect.width >= 60 {
+            let topGrip = CGRect(x: rect.midX - len / 2, y: rect.minY - gap - thick, width: len, height: thick)
+            let botGrip = CGRect(x: rect.midX - len / 2, y: rect.maxY + gap, width: len, height: thick)
+            p.addPath(CGPath(roundedRect: topGrip, cornerWidth: 2, cornerHeight: 2, transform: nil))
+            p.addPath(CGPath(roundedRect: botGrip, cornerWidth: 2, cornerHeight: 2, transform: nil))
+        }
+        if rect.height >= 60 {
+            let leftGrip = CGRect(x: rect.minX - gap - thick, y: rect.midY - len / 2, width: thick, height: len)
+            let rightGrip = CGRect(x: rect.maxX + gap, y: rect.midY - len / 2, width: thick, height: len)
+            p.addPath(CGPath(roundedRect: leftGrip, cornerWidth: 2, cornerHeight: 2, transform: nil))
+            p.addPath(CGPath(roundedRect: rightGrip, cornerWidth: 2, cornerHeight: 2, transform: nil))
+        }
+        return p
     }
 
     // MARK: - Mouse Events
@@ -102,6 +431,7 @@ final class CaptureCanvasView: NSView {
         let pt = convert(event.locationInWindow, from: nil)
         mouseLocation = pt
         markMouseMovedIfNeeded(to: pt)
+        updateCursorVisibility()
         if hasMovedMouse {
             updateHoverWindow()
         }
@@ -110,6 +440,7 @@ final class CaptureCanvasView: NSView {
 
     override func mouseExited(with event: NSEvent) {
         isMouseInside = false
+        updateCursorVisibility()
         needsDisplay = true
     }
 
@@ -118,7 +449,8 @@ final class CaptureCanvasView: NSView {
         let pt = convert(event.locationInWindow, from: nil)
         mouseLocation = pt
         markMouseMovedIfNeeded(to: pt)
-        if hasMovedMouse {
+        updateCursorVisibility()
+        if hasMovedMouse && state.stage == .selecting {
             updateHoverWindow()
             needsDisplay = true
         }
@@ -137,26 +469,28 @@ final class CaptureCanvasView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         commitPendingTextIfNeeded()
+        pendingTextClick = nil
         let pt = convert(event.locationInWindow, from: nil)
         mouseLocation = pt
 
-        if !state.isSelectionConfirmed {
+        if state.stage == .selecting {
             dragMode = .creatingSelection(origin: pt)
             state.selectionRect = CGRect(origin: pt, size: .zero)
+            state.clearSnappedWindow()
+            syncChromeLayers(animated: false)
             needsDisplay = true
             return
         }
 
         guard let sel = state.selectionRect else { return }
 
-        // OCR interactive mode: double-click copies single line, click toggles line, drag marquee-selects multiple lines!
-        if let ocr = state.ocrResult, state.activeTool == .none, sel.contains(pt) {
+        // Recognizing stage: OCR line click / double-click / drag marquee
+        if state.stage == .recognizing, sel.contains(pt), let ocr = state.ocrResult {
             let px = toSelectionPixelPoint(pt, selection: sel)
             if event.clickCount == 2,
-               let hit = ocr.lines.first(where: { $0.rect.insetBy(dx: -4, dy: -4).contains(px) }) {
+               let hit = ocr.lines.first(where: { $0.rect.insetBy(dx: -4 * state.display.scaleFactor, dy: -4 * state.display.scaleFactor).contains(px) }) {
                 ImageUtils.copyTextToPasteboard(hit.text)
                 state.selectedOCRLineIDs = [hit.id]
-                state.statusMessage = L10n.tr("status.ocr.copied_line_preview", String(hit.text.prefix(36)))
                 needsDisplay = true
                 return
             }
@@ -167,66 +501,97 @@ final class CaptureCanvasView: NSView {
             return
         }
 
-        if event.clickCount == 2, sel.contains(pt), state.activeTool == .none {
-            onDoubleClickCopy?()
+        // Whole-edge & corner resize hit-test (corners prioritized)
+        if state.stage == .editing, let handle = hitTestHandle(at: pt, selection: sel) {
+            dragMode = .resizingSelection(handle: handle, origRect: sel, lastRect: sel)
             return
         }
 
-        // Interactive PrivacyRegion toggle when no drawing tool is active
-        if state.activeTool == .none, state.privacyActive, sel.contains(pt) {
+        // Editing stage interactions inside selection
+        if state.stage == .editing, sel.contains(pt) {
             let px = toSelectionPixelPoint(pt, selection: sel)
-            if state.togglePrivacyRegion(at: px) {
+
+            // If pressing inside the currently selected annotation, move it (regardless of active tool).
+            if let selID = state.selectedAnnotationID,
+               let item = state.annotations.first(where: { $0.id == selID }) {
+                let s = state.display.scaleFactor
+                let box = AnnotationRenderer.boundingBox(for: item, scaleFactor: s).insetBy(dx: -7 * s, dy: -7 * s)
+                if box.contains(px) {
+                    dragMode = .movingAnnotation(id: selID, startPx: px, snapshot: state.snapshotBeforeMove())
+                    return
+                }
+            }
+
+            if state.activeTool == .none {
+                // Double-click empty area -> copy & finish
+                if let hit = state.hitTestAnnotation(atSelectionPixelPoint: px) {
+                    state.selectedAnnotationID = hit.id
+                    dragMode = .movingAnnotation(id: hit.id, startPx: px, snapshot: state.snapshotBeforeMove())
+                    onStateChanged?()
+                    needsDisplay = true
+                    return
+                }
+                if state.privacyActive, state.togglePrivacyRegion(at: px) {
+                    state.selectedAnnotationID = nil
+                    onStateChanged?()
+                    needsDisplay = true
+                    return
+                }
+                if event.clickCount == 2 {
+                    onDoubleClickCopy?()
+                    return
+                }
+                state.selectedAnnotationID = nil
+                dragMode = .movingSelection(startMouse: pt, lastRect: sel)
+                onStateChanged?()
                 needsDisplay = true
                 return
             }
-        }
 
-        // Resize handles
-        if let handle = hitTestHandle(at: pt, selection: sel) {
-            dragMode = .resizingSelection(handle: handle, origRect: sel)
-            return
-        }
-
-        // Drawing inside selection
-        if state.activeTool != .none, sel.contains(pt) {
-            let px = toSelectionPixelPoint(pt, selection: sel)
+            // Active drawing tool
+            state.selectedAnnotationID = nil
             if state.activeTool == .counter {
                 let item = AnnotationItem(
                     tool: .counter,
-                    color: state.strokeColor,
-                    lineWidth: state.lineWidth,
+                    color: state.color(for: .counter),
+                    lineWidth: state.pixelWidth(for: .counter),
                     startPoint: px,
                     endPoint: px,
                     counterNumber: state.nextCounter
                 )
                 state.addAnnotation(item)
+                onStateChanged?()
                 needsDisplay = true
                 return
             }
             if state.activeTool == .text {
-                beginInlineTextInput(atViewPoint: pt, selectionPixelPoint: px)
+                // Defer NSTextField creation until mouseUp so focus is not stolen by the click lifecycle (02-capture.md).
+                pendingTextClick = (pt, px)
                 return
             }
+
             var draft = AnnotationItem(
                 tool: state.activeTool,
-                color: state.strokeColor,
-                lineWidth: state.lineWidth,
+                color: state.color(for: state.activeTool),
+                lineWidth: state.pixelWidth(for: state.activeTool),
                 startPoint: px,
                 endPoint: px
             )
             if state.activeTool == .pen || state.activeTool == .highlighter || state.activeTool.isRedactionTool {
                 draft.points = [px]
             }
+            let canTogglePrivacy = state.activeTool.isRedactionTool && state.privacyActive
             activeDraftAnnotation = draft
-            dragMode = .drawingAnnotation
+            dragMode = .drawingAnnotation(startViewPt: pt, isPrivacyToggleCandidate: canTogglePrivacy)
             needsDisplay = true
             return
         }
 
-        // Move selection if dragging inside selection with no tool active
-        if state.activeTool == .none, sel.contains(pt) {
-            dragMode = .movingSelection(startMouse: pt, origRect: sel)
-            return
+        // Clicking outside selection deselects any selected annotation.
+        if state.selectedAnnotationID != nil {
+            state.selectedAnnotationID = nil
+            onStateChanged?()
+            needsDisplay = true
         }
     }
 
@@ -242,24 +607,35 @@ final class CaptureCanvasView: NSView {
                 width: abs(pt.x - origin.x),
                 height: abs(pt.y - origin.y)
             )
-            onSelectionChanged?()
+            syncChromeLayers(animated: false)
+            onStateChanged?()
             needsDisplay = true
 
-        case .movingSelection(let startMouse, let origRect):
+        case .movingSelection(let startMouse, let lastRect):
             let dx = pt.x - startMouse.x
             let dy = pt.y - startMouse.y
-            var moved = origRect.offsetBy(dx: dx, dy: dy)
+            var moved = lastRect.offsetBy(dx: dx, dy: dy)
             moved.origin.x = max(0, min(bounds.width - moved.width, moved.origin.x))
             moved.origin.y = max(0, min(bounds.height - moved.height, moved.origin.y))
-            state.selectionRect = moved
-            state.refreshPreview()
-            onSelectionChanged?()
+            state.handleSelectionChanged(from: lastRect, to: moved)
+            dragMode = .movingSelection(startMouse: pt, lastRect: moved)
+            syncChromeLayers(animated: false)
+            onStateChanged?()
             needsDisplay = true
 
-        case .resizingSelection(let handle, let orig):
-            state.selectionRect = resizedRect(orig: orig, handle: handle, to: pt)
-            state.resetSelectionDerivedState()
-            onSelectionChanged?()
+        case .resizingSelection(let handle, let orig, let lastRect):
+            let next = resizedRect(orig: orig, handle: handle, to: pt)
+            state.handleSelectionChanged(from: lastRect, to: next)
+            dragMode = .resizingSelection(handle: handle, origRect: orig, lastRect: next)
+            syncChromeLayers(animated: false)
+            onStateChanged?()
+            needsDisplay = true
+
+        case .movingAnnotation(let id, let startPx, let snapshot):
+            guard let sel = state.selectionRect else { return }
+            let curPx = toSelectionPixelPoint(pt, selection: sel)
+            let delta = CGPoint(x: curPx.x - startPx.x, y: curPx.y - startPx.y)
+            state.moveAnnotationInPlace(id: id, fromSnapshot: snapshot, pixelDelta: delta)
             needsDisplay = true
 
         case .marqueeSelectingOCR(let origin, let additive):
@@ -284,7 +660,7 @@ final class CaptureCanvasView: NSView {
             }
             needsDisplay = true
 
-        case .drawingAnnotation:
+        case .drawingAnnotation(let startViewPt, let canToggle):
             guard let sel = state.selectionRect, var draft = activeDraftAnnotation else { return }
             let clamped = CGPoint(
                 x: max(sel.minX, min(sel.maxX, pt.x)),
@@ -298,6 +674,9 @@ final class CaptureCanvasView: NSView {
                 draft.points.removeAll()
             }
             activeDraftAnnotation = draft
+            if canToggle && hypot(pt.x - startViewPt.x, pt.y - startViewPt.y) >= 3 {
+                dragMode = .drawingAnnotation(startViewPt: startViewPt, isPrivacyToggleCandidate: false)
+            }
             needsDisplay = true
 
         case .none:
@@ -309,55 +688,66 @@ final class CaptureCanvasView: NSView {
         let pt = clampToBounds(convert(event.locationInWindow, from: nil))
         mouseLocation = pt
 
+        if let textClick = pendingTextClick {
+            pendingTextClick = nil
+            beginInlineTextInput(atViewPoint: textClick.viewPt, selectionPixelPoint: textClick.pixelPt)
+            return
+        }
+
         switch dragMode {
         case .creatingSelection:
             if let sel = state.selectionRect, sel.width >= 6 && sel.height >= 6 {
-                state.isSelectionConfirmed = true
-                state.refreshPreview()
+                state.confirmFreeformSelection(sel)
             } else if let win = state.hoveredWindow {
-                state.selectionRect = win.frame
-                state.isSelectionConfirmed = true
-                state.refreshPreview()
+                state.confirmWindowSelection(win)
             } else {
                 state.selectionRect = nil
             }
-            onSelectionChanged?()
-            if state.isSelectionConfirmed && state.autoStartLongScreenshot {
-                dragMode = .none
-                onAutoStartLongScreenshot?()
-                return
-            }
+            updateCursorVisibility()
+            syncChromeLayers(animated: false)
+            onStateChanged?()
 
         case .marqueeSelectingOCR(let origin, _):
             if let sel = state.selectionRect,
                let rect = ocrMarqueeRect,
                rect.width < 6 && rect.height < 6,
                let ocr = state.ocrResult {
-                // Single click toggles individual OCR line
                 let px = toSelectionPixelPoint(origin, selection: sel)
-                if let hit = ocr.lines.first(where: { $0.rect.insetBy(dx: -4, dy: -4).contains(px) }) {
+                let pad = 4 * state.display.scaleFactor
+                if let hit = ocr.lines.first(where: { $0.rect.insetBy(dx: -pad, dy: -pad).contains(px) }) {
                     if state.selectedOCRLineIDs.contains(hit.id) {
                         state.selectedOCRLineIDs.remove(hit.id)
                     } else {
                         state.selectedOCRLineIDs.insert(hit.id)
                     }
-                    state.statusMessage = L10n.tr("status.ocr.selected_count", state.selectedOCRLineIDs.count, ocr.lines.count)
                 }
             }
             ocrMarqueeRect = nil
 
-        case .drawingAnnotation:
-            if let draft = activeDraftAnnotation {
+        case .drawingAnnotation(let startViewPt, let isPrivacyCandidate):
+            if isPrivacyCandidate,
+               hypot(pt.x - startViewPt.x, pt.y - startViewPt.y) < 3,
+               let sel = state.selectionRect {
+                let px = toSelectionPixelPoint(pt, selection: sel)
+                _ = state.togglePrivacyRegion(at: px)
+            } else if let draft = activeDraftAnnotation {
                 let valid = draft.points.count >= 2 || draft.normalizedRect.width >= 3 || draft.normalizedRect.height >= 3
                 if valid {
                     state.addAnnotation(draft)
                 }
             }
             activeDraftAnnotation = nil
+            onStateChanged?()
+
+        case .movingAnnotation(_, _, let snapshot):
+            state.commitMove(fromSnapshot: snapshot)
+            onStateChanged?()
 
         case .movingSelection, .resizingSelection:
             state.refreshPreview()
-            onSelectionChanged?()
+            state.rerunPrivacyAfterSelectionChangeIfNeeded()
+            syncChromeLayers(animated: false)
+            onStateChanged?()
 
         case .none:
             break
@@ -371,28 +761,17 @@ final class CaptureCanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
 
-        // 1. Dimming scrim (base frozen screenshot is rendered by the GPU backdrop layer beneath).
-        let activeRect: CGRect? = state.selectionRect ?? state.hoveredWindow?.frame
-        ctx.saveGState()
-        ctx.setFillColor(NSColor(srgbRed: 0.06, green: 0.07, blue: 0.09, alpha: 0.36).cgColor)
-        if let r = activeRect, r.width >= 2, r.height >= 2 {
-            let path = CGMutablePath()
-            path.addRect(bounds)
-            path.addRect(r)
-            ctx.addPath(path)
-            ctx.fillPath(using: .evenOdd)
-        } else {
-            ctx.fill(bounds)
-        }
-        ctx.restoreGState()
-
-        // Top mode banner when launched directly in Long Screenshot mode
-        if state.autoStartLongScreenshot && !state.isSelectionConfirmed {
-            drawTopGuideBanner(L10n.tr("capture.banner.long"), ctx: ctx)
-        }
-
-        // 3. Rendered selection preview
+        // 1. Rendered selection preview + draft annotation + selection box + privacy/OCR/QR overlays
         if let sel = state.selectionRect, sel.width >= 2, sel.height >= 2 {
+            ctx.saveGState()
+            let cr = min(state.snappedWindowRadius, min(sel.width, sel.height) / 2)
+            if cr > 0.5 {
+                ctx.addPath(CGPath(roundedRect: sel, cornerWidth: cr, cornerHeight: cr, transform: nil))
+                ctx.clip()
+            } else {
+                ctx.clip(to: sel)
+            }
+
             if let preview = state.renderedSelectionPreview {
                 drawCGImage(preview, in: sel, ctx: ctx)
             }
@@ -401,10 +780,10 @@ final class CaptureCanvasView: NSView {
                 drawDraftAnnotation(draft, inSelection: sel, ctx: ctx)
             }
 
-            // Interactive PrivacyRegion boxes
+            // Disabled privacy regions get 1.5pt white dashed outline (02-capture.md)
             if state.privacyActive {
                 let s = state.display.scaleFactor
-                for reg in state.privacyRegions {
+                for reg in state.privacyRegions where !reg.enabled {
                     let r = CGRect(
                         x: sel.minX + reg.rect.minX / s,
                         y: sel.minY + reg.rect.minY / s,
@@ -414,45 +793,43 @@ final class CaptureCanvasView: NSView {
                     ctx.saveGState()
                     ctx.setLineWidth(1.5)
                     ctx.setLineDash(phase: 0, lengths: [4, 3])
-                    let col = reg.enabled
-                        ? NSColor(srgbRed: 0.03, green: 0.76, blue: 0.38, alpha: 0.95)
-                        : NSColor.white.withAlphaComponent(0.45)
-                    ctx.setStrokeColor(col.cgColor)
+                    ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.9).cgColor)
                     ctx.stroke(r)
                     ctx.restoreGState()
                 }
             }
 
-            // Interactive OCR selectable text line highlights
-            if let ocr = state.ocrResult {
+            // OCR selectable text line highlights (02-capture.md: expand 3x1, radius 5)
+            if state.stage == .recognizing, let ocr = state.ocrResult {
                 let s = state.display.scaleFactor
                 for line in ocr.lines {
                     let r = CGRect(
-                        x: sel.minX + line.rect.minX / s,
-                        y: sel.minY + line.rect.minY / s,
-                        width: line.rect.width / s,
-                        height: line.rect.height / s
+                        x: sel.minX + line.rect.minX / s - 3,
+                        y: sel.minY + line.rect.minY / s - 1,
+                        width: line.rect.width / s + 6,
+                        height: line.rect.height / s + 2
                     )
                     let isSelected = state.selectedOCRLineIDs.contains(line.id)
+                    let path = CGPath(roundedRect: r, cornerWidth: 5, cornerHeight: 5, transform: nil)
                     ctx.saveGState()
-                    ctx.setFillColor(
-                        (isSelected ? NSColor.systemBlue.withAlphaComponent(0.26) : NSColor.white.withAlphaComponent(0.08)).cgColor
-                    )
-                    ctx.fill(r)
-                    ctx.setStrokeColor(
-                        (isSelected ? NSColor.systemBlue.withAlphaComponent(0.9) : NSColor.white.withAlphaComponent(0.45)).cgColor
-                    )
-                    ctx.setLineWidth(isSelected ? 1.4 : 0.8)
-                    ctx.stroke(r)
+                    if isSelected {
+                        ctx.setFillColor(NSColor(srgbRed: 10 / 255.0, green: 132 / 255.0, blue: 1.0, alpha: 0.30).cgColor)
+                        ctx.addPath(path)
+                        ctx.fillPath()
+                    } else {
+                        ctx.setStrokeColor(NSColor(srgbRed: 10 / 255.0, green: 132 / 255.0, blue: 1.0, alpha: 0.85).cgColor)
+                        ctx.setLineWidth(1.0 / s)
+                        ctx.addPath(path)
+                        ctx.strokePath()
+                    }
                     ctx.restoreGState()
                 }
 
-                // Active drag-selection marquee box
                 if let mq = ocrMarqueeRect, mq.width >= 4 || mq.height >= 4 {
                     ctx.saveGState()
-                    ctx.setFillColor(NSColor.systemBlue.withAlphaComponent(0.14).cgColor)
+                    ctx.setFillColor(NSColor(srgbRed: 10 / 255.0, green: 132 / 255.0, blue: 1.0, alpha: 0.14).cgColor)
                     ctx.fill(mq)
-                    ctx.setStrokeColor(NSColor.systemBlue.withAlphaComponent(0.95).cgColor)
+                    ctx.setStrokeColor(NSColor(srgbRed: 10 / 255.0, green: 132 / 255.0, blue: 1.0, alpha: 0.95).cgColor)
                     ctx.setLineWidth(1.2)
                     ctx.setLineDash(phase: 0, lengths: [4, 3])
                     ctx.stroke(mq)
@@ -460,8 +837,8 @@ final class CaptureCanvasView: NSView {
                 }
             }
 
-            // Detected QBar QR/barcode highlights
-            if !state.qrDetections.isEmpty {
+            // QR bounding boxes: #FFD60A 2.5pt stroke, cornerRadius 10 (02-capture.md)
+            if state.stage == .recognizing, !state.qrDetections.isEmpty {
                 let s = state.display.scaleFactor
                 for qr in state.qrDetections {
                     let r = CGRect(
@@ -471,45 +848,31 @@ final class CaptureCanvasView: NSView {
                         height: qr.rect.height / s
                     )
                     ctx.saveGState()
-                    ctx.setStrokeColor(NSColor.systemYellow.cgColor)
+                    ctx.setStrokeColor(WSTheme.qrYellowNS.cgColor)
                     ctx.setLineWidth(2.5)
-                    ctx.stroke(r)
+                    ctx.addPath(CGPath(roundedRect: r, cornerWidth: 10, cornerHeight: 10, transform: nil))
+                    ctx.strokePath()
                     ctx.restoreGState()
                 }
             }
 
-            drawSelectionChrome(sel, confirmed: state.isSelectionConfirmed, ctx: ctx)
-        } else if let win = state.hoveredWindow {
-            ctx.saveGState()
-            ctx.setStrokeColor(NSColor(srgbRed: 0.03, green: 0.76, blue: 0.38, alpha: 0.95).cgColor)
-            ctx.setLineWidth(2.5)
-            ctx.stroke(win.frame)
             ctx.restoreGState()
-            drawSizeBadge(for: win.frame, labelPrefix: win.ownerName.isEmpty ? nil : win.ownerName, ctx: ctx)
+
+            // Selected annotation outline (outside clip so 7pt expansion is never cut off)
+            if state.stage == .editing,
+               let selID = state.selectedAnnotationID,
+               let item = state.annotations.first(where: { $0.id == selID }) {
+                drawSelectedAnnotationBox(for: item, inSelection: sel, ctx: ctx)
+            }
         }
 
-        // 4. Pixel magnifier loupe
-        if isMouseInside && ((hasMovedMouse && !state.isSelectionConfirmed) || isCreatingSelection) {
-            drawMagnifier(at: mouseLocation, ctx: ctx)
+        // 2. Selecting-stage custom crosshair & circular magnifier loupe
+        if isMouseInside && state.stage == .selecting {
+            if hasMovedMouse || isCreatingSelection {
+                drawCircularMagnifier(at: mouseLocation, ctx: ctx)
+            }
+            drawCrosshair(at: mouseLocation, ctx: ctx)
         }
-    }
-
-    private func drawTopGuideBanner(_ text: String, ctx: CGContext) {
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
-            .foregroundColor: NSColor.white,
-        ]
-        let sz = (text as NSString).size(withAttributes: attrs)
-        let padX: CGFloat = 14, padY: CGFloat = 7
-        let w = sz.width + padX * 2
-        let h = sz.height + padY * 2
-        let r = CGRect(x: (bounds.width - w) / 2, y: 42, width: w, height: h)
-        ctx.saveGState()
-        ctx.setFillColor(NSColor(srgbRed: 0.03, green: 0.76, blue: 0.38, alpha: 0.92).cgColor)
-        ctx.addPath(CGPath(roundedRect: r, cornerWidth: h / 2, cornerHeight: h / 2, transform: nil))
-        ctx.fillPath()
-        ctx.restoreGState()
-        (text as NSString).draw(at: CGPoint(x: r.minX + padX, y: r.minY + padY), withAttributes: attrs)
     }
 
     private var isCreatingSelection: Bool {
@@ -528,41 +891,19 @@ final class CaptureCanvasView: NSView {
     private func drawDraftAnnotation(_ item: AnnotationItem, inSelection sel: CGRect, ctx: CGContext) {
         let s = state.display.scaleFactor
         ctx.saveGState()
-        ctx.clip(to: sel)
         ctx.translateBy(x: sel.minX, y: sel.minY)
         ctx.scaleBy(x: 1.0 / s, y: 1.0 / s)
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
 
-        switch item.tool {
-        case .rectangle:
-            ctx.setStrokeColor(item.color.cgColor)
-            ctx.setLineWidth(item.lineWidth)
-            ctx.stroke(item.normalizedRect)
-        case .ellipse:
-            ctx.setStrokeColor(item.color.cgColor)
-            ctx.setLineWidth(item.lineWidth)
-            ctx.strokeEllipse(in: item.normalizedRect)
-        case .arrow:
-            ctx.setStrokeColor(item.color.cgColor)
-            ctx.setLineWidth(item.lineWidth)
-            ctx.beginPath()
-            ctx.move(to: item.startPoint)
-            ctx.addLine(to: item.endPoint)
-            ctx.strokePath()
-        case .pen, .highlighter:
-            guard item.points.count >= 2 else { break }
-            var c = item.color
-            if item.tool == .highlighter { c.a = 0.36 }
-            ctx.setStrokeColor(c.cgColor)
-            ctx.setLineWidth(item.tool == .highlighter ? max(14, item.lineWidth * 4) : item.lineWidth)
-            ctx.beginPath()
-            ctx.move(to: item.points[0])
-            for p in item.points.dropFirst() { ctx.addLine(to: p) }
-            ctx.strokePath()
-        case .mosaic, .blur, .solidMask:
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.75).cgColor)
-            ctx.setFillColor(NSColor.black.withAlphaComponent(0.35).cgColor)
+        if item.tool.isRedactionTool {
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            if item.tool == .solidMask {
+                ctx.setFillColor(RGBAColor.inkBlack.cgColor)
+                ctx.setStrokeColor(RGBAColor.inkBlack.cgColor)
+            } else {
+                ctx.setFillColor(NSColor.black.withAlphaComponent(0.32).cgColor)
+                ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.75).cgColor)
+            }
             if item.points.count >= 2 {
                 ctx.setLineWidth(max(12, item.lineWidth * 4.5))
                 ctx.beginPath()
@@ -570,141 +911,226 @@ final class CaptureCanvasView: NSView {
                 for p in item.points.dropFirst() { ctx.addLine(to: p) }
                 ctx.strokePath()
             } else {
-                ctx.fill(item.normalizedRect)
-                ctx.setLineWidth(2)
-                ctx.stroke(item.normalizedRect)
+                let r = item.normalizedRect
+                let cr = min(4 * s, min(r.width, r.height) / 2)
+                let path = CGPath(roundedRect: r, cornerWidth: cr, cornerHeight: cr, transform: nil)
+                ctx.addPath(path)
+                ctx.fillPath()
+                if item.tool != .solidMask {
+                    ctx.setLineWidth(1.5 * s)
+                    ctx.addPath(path)
+                    ctx.strokePath()
+                }
             }
-        default:
-            break
+        } else {
+            // Exact same renderer as export so releasing the mouse never shifts appearance.
+            AnnotationRenderer.drawVectorAnnotation(item, scaleFactor: s, in: ctx)
         }
         ctx.restoreGState()
     }
 
-    private func drawSelectionChrome(_ rect: CGRect, confirmed: Bool, ctx: CGContext) {
-        ctx.saveGState()
-        let green = NSColor(srgbRed: 0.03, green: 0.76, blue: 0.38, alpha: 1.0)
-        ctx.setStrokeColor(green.cgColor)
-        ctx.setLineWidth(1.5)
-        ctx.stroke(rect)
-
-        if confirmed {
-            for h in Handle.allCases {
-                let c = handleCenter(h, in: rect)
-                let hr = CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)
-                ctx.setFillColor(NSColor.white.cgColor)
-                ctx.fillEllipse(in: hr)
-                ctx.setStrokeColor(green.cgColor)
-                ctx.setLineWidth(1.5)
-                ctx.strokeEllipse(in: hr)
-            }
-        }
-        ctx.restoreGState()
-        drawSizeBadge(for: rect, labelPrefix: nil, ctx: ctx)
-    }
-
-    private func drawSizeBadge(for rect: CGRect, labelPrefix: String?, ctx: CGContext) {
+    /// Selected annotation frame: expand 7pt, cornerRadius 8, white stroke + outer dark hairline (02-capture.md).
+    private func drawSelectedAnnotationBox(for item: AnnotationItem, inSelection sel: CGRect, ctx: CGContext) {
         let s = state.display.scaleFactor
-        let pw = Int((rect.width * s).rounded())
-        let ph = Int((rect.height * s).rounded())
-        let text = labelPrefix != nil ? "\(labelPrefix!)  \(pw) × \(ph)" : "\(pw) × \(ph)"
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium),
-            .foregroundColor: NSColor.white,
-        ]
-        let sz = (text as NSString).size(withAttributes: attrs)
-        let padX: CGFloat = 8, padY: CGFloat = 4
-        var bx = rect.minX
-        var by = rect.minY - sz.height - padY * 2 - 6
-        if by < 4 { by = rect.minY + 6 }
-        if bx + sz.width + padX * 2 > bounds.width - 4 {
-            bx = bounds.width - sz.width - padX * 2 - 4
-        }
-        let bg = CGRect(x: bx, y: by, width: sz.width + padX * 2, height: sz.height + padY * 2)
+        let pxBox = AnnotationRenderer.boundingBox(for: item, scaleFactor: s)
+        let ptBox = CGRect(
+            x: sel.minX + pxBox.minX / s - 7,
+            y: sel.minY + pxBox.minY / s - 7,
+            width: pxBox.width / s + 14,
+            height: pxBox.height / s + 14
+        )
+        let path = CGPath(roundedRect: ptBox, cornerWidth: 8, cornerHeight: 8, transform: nil)
         ctx.saveGState()
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.72).cgColor)
-        ctx.addPath(CGPath(roundedRect: bg, cornerWidth: 5, cornerHeight: 5, transform: nil))
+        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.45).cgColor)
+        ctx.setLineWidth(3.0)
+        ctx.addPath(path)
+        ctx.strokePath()
+
+        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.95).cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.addPath(path)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    /// Crosshair cursor: four 10pt white lines with center gap and dark outer stroke (02-capture.md).
+    private func drawCrosshair(at pt: CGPoint, ctx: CGContext) {
+        let gap: CGFloat = 4
+        let len: CGFloat = 10
+        let segments: [(CGPoint, CGPoint)] = [
+            (CGPoint(x: pt.x - gap - len, y: pt.y), CGPoint(x: pt.x - gap, y: pt.y)),
+            (CGPoint(x: pt.x + gap, y: pt.y), CGPoint(x: pt.x + gap + len, y: pt.y)),
+            (CGPoint(x: pt.x, y: pt.y - gap - len), CGPoint(x: pt.x, y: pt.y - gap)),
+            (CGPoint(x: pt.x, y: pt.y + gap), CGPoint(x: pt.x, y: pt.y + gap + len)),
+        ]
+        ctx.saveGState()
+        ctx.setLineCap(.round)
+        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.7).cgColor)
+        ctx.setLineWidth(3.2)
+        for (a, b) in segments {
+            ctx.move(to: a); ctx.addLine(to: b)
+        }
+        ctx.strokePath()
+
+        ctx.setStrokeColor(NSColor.white.cgColor)
+        ctx.setLineWidth(1.6)
+        for (a, b) in segments {
+            ctx.move(to: a); ctx.addLine(to: b)
+        }
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    /// Circular 132pt loupe (11 × 11 pixels at 12pt/pixel) + 26pt sRGB color & coord capsule 8pt below (02-capture.md).
+    private func drawCircularMagnifier(at pt: CGPoint, ctx: CGContext) {
+        let diameter: CGFloat = 132
+        let samplePixels = 11
+        let cellSize: CGFloat = 12 // 11 * 12 = 132
+        let capsuleH: CGFloat = 26
+        let capsuleGap: CGFloat = 8
+        let offset: CGFloat = 24
+        let totalH = diameter + capsuleGap + capsuleH
+
+        let s = state.display.scaleFactor
+        let img = state.display.image
+        let pxX = max(0, min(img.width - 1, Int((pt.x * s).rounded())))
+        let pxY = max(0, min(img.height - 1, Int((pt.y * s).rounded())))
+
+        let cropX = max(0, min(img.width - samplePixels, pxX - samplePixels / 2))
+        let cropY = max(0, min(img.height - samplePixels, pxY - samplePixels / 2))
+        guard let sample = img.cropping(to: CGRect(x: cropX, y: cropY, width: samplePixels, height: samplePixels)) else {
+            return
+        }
+
+        var lx = pt.x + offset
+        var ly = pt.y + offset
+        if lx + diameter + 12 > bounds.width {
+            lx = pt.x - offset - diameter
+        }
+        if ly + totalH + 12 > bounds.height {
+            ly = pt.y - offset - totalH
+        }
+        lx = max(8, min(bounds.width - diameter - 8, lx))
+        ly = max(8, min(bounds.height - totalH - 8, ly))
+
+        let circleRect = CGRect(x: lx, y: ly, width: diameter, height: diameter)
+        let circlePath = CGPath(ellipseIn: circleRect, transform: nil)
+
+        // Drop shadow + clipped pixel zoom
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -5), blur: 16, color: NSColor.black.withAlphaComponent(0.38).cgColor)
+        ctx.setFillColor(NSColor(srgbRed: 24 / 255.0, green: 26 / 255.0, blue: 30 / 255.0, alpha: 1).cgColor)
+        ctx.addPath(circlePath)
         ctx.fillPath()
         ctx.restoreGState()
-        (text as NSString).draw(at: CGPoint(x: bx + padX, y: by + padY), withAttributes: attrs)
-    }
-
-    private func drawMagnifier(at pt: CGPoint, ctx: CGContext) {
-        let loupeSize: CGFloat = 110
-        let samplePixels = 11
-        let s = state.display.scaleFactor
-        let pxX = Int((pt.x * s).rounded())
-        let pxY = Int((pt.y * s).rounded())
-
-        let cropRect = CGRect(
-            x: max(0, min(state.display.image.width - samplePixels, pxX - samplePixels / 2)),
-            y: max(0, min(state.display.image.height - samplePixels, pxY - samplePixels / 2)),
-            width: samplePixels,
-            height: samplePixels
-        )
-        guard let sample = state.display.image.cropping(to: cropRect) else { return }
-
-        var lx = pt.x + 18
-        var ly = pt.y + 18
-        if lx + loupeSize + 8 > bounds.width { lx = pt.x - loupeSize - 18 }
-        if ly + loupeSize + 36 > bounds.height { ly = pt.y - loupeSize - 44 }
-
-        let box = CGRect(x: lx, y: ly, width: loupeSize, height: loupeSize)
-        let infoBox = CGRect(x: lx, y: ly + loupeSize, width: loupeSize, height: 24)
 
         ctx.saveGState()
+        ctx.addPath(circlePath)
+        ctx.clip()
         ctx.interpolationQuality = .none
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.85).cgColor)
-        ctx.fill(CGRect(x: lx - 1, y: ly - 1, width: loupeSize + 2, height: loupeSize + 26))
-        drawCGImage(sample, in: box, ctx: ctx)
+        drawCGImage(sample, in: circleRect, ctx: ctx)
 
-        let midX = box.midX
-        let midY = box.midY
-        ctx.setStrokeColor(NSColor(srgbRed: 0.03, green: 0.76, blue: 0.38, alpha: 0.9).cgColor)
-        ctx.setLineWidth(1.0)
-        ctx.move(to: CGPoint(x: box.minX, y: midY)); ctx.addLine(to: CGPoint(x: box.maxX, y: midY))
-        ctx.move(to: CGPoint(x: midX, y: box.minY)); ctx.addLine(to: CGPoint(x: midX, y: box.maxY))
+        // Pixel grid visible on both light/pure-white and dark surfaces
+        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.16).cgColor)
+        ctx.setLineWidth(0.5)
+        for i in 1..<samplePixels {
+            let d = CGFloat(i) * cellSize
+            ctx.move(to: CGPoint(x: circleRect.minX + d, y: circleRect.minY))
+            ctx.addLine(to: CGPoint(x: circleRect.minX + d, y: circleRect.maxY))
+            ctx.move(to: CGPoint(x: circleRect.minX, y: circleRect.minY + d))
+            ctx.addLine(to: CGPoint(x: circleRect.maxX, y: circleRect.minY + d))
+        }
         ctx.strokePath()
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.85).cgColor)
-        ctx.stroke(box)
+
+        // Center pixel white box
+        let centerIdx = samplePixels / 2
+        let centerPixelRect = CGRect(
+            x: circleRect.minX + CGFloat(centerIdx) * cellSize,
+            y: circleRect.minY + CGFloat(centerIdx) * cellSize,
+            width: cellSize,
+            height: cellSize
+        )
+        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.55).cgColor)
+        ctx.setLineWidth(2.6)
+        ctx.stroke(centerPixelRect)
+        ctx.setStrokeColor(NSColor.white.cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.stroke(centerPixelRect)
         ctx.restoreGState()
 
-        let coordText = "(\(pxX), \(pxY))"
+        // Outer glass-like ring around circle
+        ctx.saveGState()
+        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.75).cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.addPath(circlePath)
+        ctx.strokePath()
+        ctx.restoreGState()
+
+        // Info capsule below loupe: swatch + #RRGGBB + pixel coordinates (or Copied #RRGGBB)
+        let colorInfo = currentPointerColorHex()
+        let hex = colorInfo?.hex ?? "#000000"
+        let swatchColor = colorInfo?.nsColor ?? .black
+        let labelText: String
+        if let copied = state.copiedColorHex {
+            labelText = L10n.tr("capture.color.copied", copied)
+        } else {
+            labelText = "\(hex)  \(pxX), \(pxY)"
+        }
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular),
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
             .foregroundColor: NSColor.white,
         ]
-        let tSize = (coordText as NSString).size(withAttributes: attrs)
-        (coordText as NSString).draw(
-            at: CGPoint(x: infoBox.midX - tSize.width / 2, y: infoBox.midY - tSize.height / 2),
+        let textSize = (labelText as NSString).size(withAttributes: attrs)
+        let showSwatch = (state.copiedColorHex == nil)
+        let swatchW: CGFloat = showSwatch ? 18 : 0
+        let pillW = max(diameter, textSize.width + swatchW + 20)
+        let pillX = max(8, min(bounds.width - pillW - 8, circleRect.midX - pillW / 2))
+        let pillY = circleRect.maxY + capsuleGap
+        let pillRect = CGRect(x: pillX, y: pillY, width: pillW, height: capsuleH)
+        let pillPath = CGPath(roundedRect: pillRect, cornerWidth: capsuleH / 2, cornerHeight: capsuleH / 2, transform: nil)
+
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 10, color: NSColor.black.withAlphaComponent(0.3).cgColor)
+        ctx.setFillColor(NSColor(srgbRed: 28 / 255.0, green: 30 / 255.0, blue: 33 / 255.0, alpha: 0.90).cgColor)
+        ctx.addPath(pillPath)
+        ctx.fillPath()
+        ctx.setShadow(offset: .zero, blur: 0, color: nil)
+        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.18).cgColor)
+        ctx.setLineWidth(0.75)
+        ctx.addPath(pillPath)
+        ctx.strokePath()
+
+        let contentW = swatchW + textSize.width
+        var curX = pillRect.midX - contentW / 2
+        if showSwatch {
+            let swRect = CGRect(x: curX, y: pillRect.midY - 6, width: 12, height: 12)
+            let swPath = CGPath(roundedRect: swRect, cornerWidth: 3.5, cornerHeight: 3.5, transform: nil)
+            ctx.setFillColor(swatchColor.cgColor)
+            ctx.addPath(swPath)
+            ctx.fillPath()
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.45).cgColor)
+            ctx.setLineWidth(0.75)
+            ctx.addPath(swPath)
+            ctx.strokePath()
+            curX += swatchW
+        }
+        (labelText as NSString).draw(
+            at: CGPoint(x: curX, y: pillRect.midY - textSize.height / 2),
             withAttributes: attrs
         )
+        ctx.restoreGState()
     }
 
     // MARK: - Helpers
 
-    private func beginInlineTextInput(atViewPoint pt: CGPoint, selectionPixelPoint px: CGPoint) {
-        let tf = NSTextField(frame: CGRect(x: pt.x, y: pt.y - 12, width: 220, height: 28))
-        tf.font = NSFont.systemFont(ofSize: max(14, state.lineWidth * 3.5), weight: .semibold)
-        tf.textColor = state.strokeColor.nsColor
-        tf.backgroundColor = NSColor.black.withAlphaComponent(0.45)
-        tf.isBordered = true
-        tf.focusRingType = .none
-        tf.placeholderString = L10n.tr("capture.text.placeholder")
-        tf.target = self
-        tf.action = #selector(inlineTextSubmitted)
-        addSubview(tf)
-        window?.makeFirstResponder(tf)
-        activeTextField = tf
-        activeTextOriginPx = px
-    }
-
-    @objc private func inlineTextSubmitted() {
-        commitPendingTextIfNeeded()
-    }
-
     private func updateHoverWindow() {
-        guard !state.isSelectionConfirmed else { return }
-        state.hoveredWindow = state.display.windows.first { $0.frame.contains(mouseLocation) }
+        guard state.stage == .selecting else { return }
+        let next = state.display.windows.first { $0.frame.contains(mouseLocation) }
+        if next != state.hoveredWindow {
+            state.hoveredWindow = next
+            syncChromeLayers(animated: true)
+            onStateChanged?()
+        }
     }
 
     private func toSelectionPixelPoint(_ viewPt: CGPoint, selection: CGRect) -> CGPoint {
@@ -716,24 +1142,22 @@ final class CaptureCanvasView: NSView {
         CGPoint(x: max(0, min(bounds.width, pt.x)), y: max(0, min(bounds.height, pt.y)))
     }
 
-    private func handleCenter(_ h: Handle, in r: CGRect) -> CGPoint {
-        switch h {
-        case .tl: return CGPoint(x: r.minX, y: r.minY)
-        case .t:  return CGPoint(x: r.midX, y: r.minY)
-        case .tr: return CGPoint(x: r.maxX, y: r.minY)
-        case .r:  return CGPoint(x: r.maxX, y: r.midY)
-        case .br: return CGPoint(x: r.maxX, y: r.maxY)
-        case .b:  return CGPoint(x: r.midX, y: r.maxY)
-        case .bl: return CGPoint(x: r.minX, y: r.maxY)
-        case .l:  return CGPoint(x: r.minX, y: r.midY)
+    /// Whole-edge resize hit-testing with 9pt tolerance; corners take priority over edges (02-capture.md).
+    private func hitTestHandle(at pt: CGPoint, selection r: CGRect) -> Handle? {
+        let tol: CGFloat = 9
+        let corners: [(Handle, CGPoint)] = [
+            (.tl, CGPoint(x: r.minX, y: r.minY)),
+            (.tr, CGPoint(x: r.maxX, y: r.minY)),
+            (.br, CGPoint(x: r.maxX, y: r.maxY)),
+            (.bl, CGPoint(x: r.minX, y: r.maxY)),
+        ]
+        for (h, c) in corners {
+            if hypot(pt.x - c.x, pt.y - c.y) <= tol { return h }
         }
-    }
-
-    private func hitTestHandle(at pt: CGPoint, selection: CGRect) -> Handle? {
-        for h in Handle.allCases {
-            let c = handleCenter(h, in: selection)
-            if hypot(pt.x - c.x, pt.y - c.y) <= 9 { return h }
-        }
+        if abs(pt.y - r.minY) <= tol && pt.x >= r.minX - tol && pt.x <= r.maxX + tol { return .t }
+        if abs(pt.y - r.maxY) <= tol && pt.x >= r.minX - tol && pt.x <= r.maxX + tol { return .b }
+        if abs(pt.x - r.minX) <= tol && pt.y >= r.minY - tol && pt.y <= r.maxY + tol { return .l }
+        if abs(pt.x - r.maxX) <= tol && pt.y >= r.minY - tol && pt.y <= r.maxY + tol { return .r }
         return nil
     }
 

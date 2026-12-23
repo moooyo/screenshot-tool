@@ -10,17 +10,7 @@ public enum WeSnapModelKind: String, CaseIterable, Sendable {
     case qbarSeg = "QBarSegV1.1.0.26"
     case deepSR = "DeepSR_REPSR_R_M4C16_Flip_ep24"
 
-    public var displayName: String {
-        switch self {
-        case .privacyDetect: return L10n.tr("model.privacy_detect")
-        case .textDet: return L10n.tr("model.text_det")
-        case .textRec: return L10n.tr("model.text_rec")
-        case .paragraphDet: return L10n.tr("model.paragraph_det")
-        case .qbarDet: return L10n.tr("model.qbar_det")
-        case .qbarSeg: return L10n.tr("model.qbar_seg")
-        case .deepSR: return L10n.tr("model.deep_sr")
-        }
-    }
+    public var displayName: String { rawValue }
 }
 
 public enum ModelRegistryError: Error, LocalizedError {

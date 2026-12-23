@@ -90,8 +90,8 @@ public final class CaptureHistoryStore: @unchecked Sendable {
         let thumbURL = directory.appendingPathComponent(thumbName)
 
         try ImageUtils.save(image, to: imgURL)
-        if let thumb = makeThumbnail(from: image, maxDimension: 360),
-           let jpg = ImageUtils.jpegData(from: thumb, quality: 0.80) {
+        if let thumb = makeThumbnail(from: image, kind: kind),
+           let jpg = ImageUtils.jpegData(from: thumb, quality: 0.84) {
             try? jpg.write(to: thumbURL, options: .atomic)
         }
 
@@ -145,7 +145,18 @@ public final class CaptureHistoryStore: @unchecked Sendable {
 
     public func loadThumbnailNSImage(for item: CaptureHistoryItem) -> NSImage? {
         let tURL = thumbnailURL(for: item)
-        if FileManager.default.fileExists(atPath: tURL.path), let img = NSImage(contentsOf: tURL) {
+        if FileManager.default.fileExists(atPath: tURL.path),
+           let img = NSImage(contentsOf: tURL) {
+            if !needsThumbnailUpgrade(existingThumb: img, item: item) {
+                return img
+            }
+            if let orig = loadCGImage(for: item),
+               let upgraded = makeThumbnail(from: orig, kind: item.kind) {
+                if let jpg = ImageUtils.jpegData(from: upgraded, quality: 0.84) {
+                    try? jpg.write(to: tURL, options: .atomic)
+                }
+                return NSImage(cgImage: upgraded, size: NSSize(width: upgraded.width, height: upgraded.height))
+            }
             return img
         }
         return NSImage(contentsOf: imageURL(for: item))
@@ -208,20 +219,61 @@ public final class CaptureHistoryStore: @unchecked Sendable {
         }
     }
 
-    private func makeThumbnail(from cgImage: CGImage, maxDimension: Int) -> CGImage? {
+    private func expectedThumbnailPixelSize(origW: Int, origH: Int, kind: CaptureHistoryKind) -> (width: Int, height: Int) {
+        let targetH = 344.0
+        let maxW = 1376.0
+        if kind == .longScreenshot {
+            let cropH = min(origH, max(1, Int((Double(origW) / 0.74).rounded())))
+            let scale = min(1.0, targetH / Double(cropH))
+            return (max(1, Int((Double(origW) * scale).rounded())), max(1, Int((Double(cropH) * scale).rounded())))
+        } else {
+            let scale = min(1.0, min(targetH / Double(origH), maxW / Double(origW)))
+            return (max(1, Int((Double(origW) * scale).rounded())), max(1, Int((Double(origH) * scale).rounded())))
+        }
+    }
+
+    private func needsThumbnailUpgrade(existingThumb: NSImage, item: CaptureHistoryItem) -> Bool {
+        guard item.width > 0, item.height > 0,
+              let cg = existingThumb.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return false
+        }
+        let expected = expectedThumbnailPixelSize(origW: item.width, origH: item.height, kind: item.kind)
+        return cg.width + 2 < expected.width || cg.height + 2 < expected.height
+    }
+
+    /// Generates high-DPI history thumbnails (05-menubar-history.md):
+    /// - Normal: height 344px, width <= 1376px, no upscaling.
+    /// - Long: top-cropped to 0.74 aspect ratio, then scaled to height 344px.
+    /// - Pre-fills white so transparent rounded window corners never turn black.
+    private func makeThumbnail(from cgImage: CGImage, kind: CaptureHistoryKind) -> CGImage? {
         let w = cgImage.width
         let h = cgImage.height
         guard w > 0, h > 0 else { return nil }
-        let scale = min(1.0, Double(maxDimension) / Double(max(w, h)))
-        let nw = max(1, Int((Double(w) * scale).rounded()))
-        let nh = max(1, Int((Double(h) * scale).rounded()))
+
+        let source: CGImage
+        if kind == .longScreenshot {
+            let cropH = min(h, max(1, Int((Double(w) / 0.74).rounded())))
+            if cropH < h, let cropped = cgImage.cropping(to: CGRect(x: 0, y: 0, width: w, height: cropH)) {
+                source = cropped
+            } else {
+                source = cgImage
+            }
+        } else {
+            source = cgImage
+        }
+
+        let target = expectedThumbnailPixelSize(origW: w, origH: h, kind: kind)
+        let nw = target.width
+        let nh = target.height
         let cs = CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(
             data: nil, width: nw, height: nh, bitsPerComponent: 8, bytesPerRow: nw * 4,
             space: cs, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         ) else { return nil }
-        ctx.interpolationQuality = .medium
-        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: nw, height: nh))
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: nw, height: nh))
+        ctx.interpolationQuality = .high
+        ctx.draw(source, in: CGRect(x: 0, y: 0, width: nw, height: nh))
         return ctx.makeImage()
     }
 }

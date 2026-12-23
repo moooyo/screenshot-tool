@@ -3,8 +3,8 @@ import AppKit
 import Carbon
 import WeSnapCore
 
-/// Interactive native macOS global shortcut recorder control.
-/// Click to enter recording mode; press any modifier+key combination to assign, or Esc to cancel.
+/// Native global shortcut recorder button (06-settings-welcome.md):
+/// min-width 116, recording shows "Press Shortcut" with 3pt accent ring, Esc cancels.
 struct HotKeyRecorderView: NSViewRepresentable {
     var hotKey: HotKeyDescriptor
     var onChange: (HotKeyDescriptor) -> Void
@@ -26,19 +26,26 @@ struct HotKeyRecorderView: NSViewRepresentable {
 
 final class HotKeyRecorderButton: NSButton {
     var hotKey: HotKeyDescriptor = .defaultCapture {
-        didSet { if !isRecording { refreshTitle() } }
+        didSet { if !isRecording { refreshAppearance() } }
     }
     var onChange: ((HotKeyDescriptor) -> Void)?
     private(set) var isRecording = false
     private var monitor: Any?
 
+    override var intrinsicContentSize: NSSize {
+        let base = super.intrinsicContentSize
+        return NSSize(width: max(116, base.width + 16), height: max(28, base.height))
+    }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         bezelStyle = .rounded
-        font = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
+        font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+        wantsLayer = true
+        layer?.cornerRadius = 14
         target = self
         action = #selector(toggleRecording)
-        refreshTitle()
+        refreshAppearance()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
@@ -47,9 +54,18 @@ final class HotKeyRecorderButton: NSButton {
         if let m = monitor { NSEvent.removeMonitor(m) }
     }
 
-    private func refreshTitle() {
+    private func refreshAppearance() {
         title = isRecording ? L10n.tr("prefs.shortcut.recording") : hotKey.displayString
-        contentTintColor = isRecording ? .controlAccentColor : nil
+        if isRecording {
+            contentTintColor = WSTheme.accentTextNS
+            layer?.borderWidth = 3
+            layer?.borderColor = WSTheme.accentTextNS.withAlphaComponent(0.55).cgColor
+        } else {
+            contentTintColor = nil
+            layer?.borderWidth = 0
+            layer?.borderColor = nil
+        }
+        invalidateIntrinsicContentSize()
     }
 
     @objc private func toggleRecording() {
@@ -62,7 +78,7 @@ final class HotKeyRecorderButton: NSButton {
 
     private func startRecording() {
         isRecording = true
-        refreshTitle()
+        refreshAppearance()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
             guard let self else { return event }
             if event.type == .leftMouseDown {
@@ -79,7 +95,6 @@ final class HotKeyRecorderButton: NSButton {
             }
 
             let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
-            // Require at least one primary modifier (Cmd / Ctrl / Opt) so plain typing isn't hijacked globally.
             let hasPrimaryModifier = flags.contains(.command) || flags.contains(.control) || flags.contains(.option)
             guard hasPrimaryModifier else {
                 NSSound.beep()
@@ -88,7 +103,6 @@ final class HotKeyRecorderButton: NSButton {
 
             let carbonMods = HotKeyDescriptor.carbonModifiers(from: flags)
             let recorded = HotKeyDescriptor(keyCode: UInt32(event.keyCode), modifiers: carbonMods)
-            self.hotKey = recorded
             self.stopRecording()
             self.onChange?(recorded)
             return nil
@@ -101,6 +115,6 @@ final class HotKeyRecorderButton: NSButton {
             NSEvent.removeMonitor(m)
             monitor = nil
         }
-        refreshTitle()
+        refreshAppearance()
     }
 }

@@ -1,407 +1,862 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 import WeSnapCore
 
-struct FloatingToolbarView: View {
+/// Tracks interactive HUD island rects (in top-left view coordinates) so `PassThroughHostingView`
+/// only intercepts pointer events on actual HUD controls and lets everything else hit `CaptureCanvasView`.
+@MainActor
+final class HUDHitRegionStore {
+    var rects: [String: CGRect] = [:]
+
+    func update(id: String, rect: CGRect) {
+        if rect.width > 0 && rect.height > 0 {
+            rects[id] = rect
+        } else {
+            rects.removeValue(forKey: id)
+        }
+    }
+
+    func remove(id: String) {
+        rects.removeValue(forKey: id)
+    }
+
+    func contains(topLeftPoint pt: CGPoint) -> Bool {
+        for rect in rects.values {
+            if rect.contains(pt) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+final class PassThroughHostingView<Content: View>: NSHostingView<Content> {
+    let hitStore: HUDHitRegionStore
+
+    init(rootView: Content, hitStore: HUDHitRegionStore) {
+        self.hitStore = hitStore
+        super.init(rootView: rootView)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    @MainActor @preconcurrency required dynamic init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    @MainActor @preconcurrency required init(rootView: Content) {
+        fatalError("init(rootView:) not supported")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        let topLeft = isFlipped ? local : CGPoint(x: local.x, y: bounds.height - local.y)
+        guard hitStore.contains(topLeftPoint: topLeft) else {
+            return nil
+        }
+        return super.hitTest(point)
+    }
+}
+
+private struct HUDHitRegionReporter: ViewModifier {
+    let id: String
+    let store: HUDHitRegionStore
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                GeometryReader { geo in
+                    let frame = geo.frame(in: .named("captureHUD"))
+                    Color.clear
+                        .onAppear { store.update(id: id, rect: frame) }
+                        .onChange(of: frame) { _, newFrame in store.update(id: id, rect: newFrame) }
+                        .onDisappear { store.remove(id: id) }
+                }
+            )
+    }
+}
+
+private extension View {
+    func reportHUDHitRegion(_ id: String, store: HUDHitRegionStore) -> some View {
+        modifier(HUDHitRegionReporter(id: id, store: store))
+    }
+}
+
+// MARK: - Fullscreen Capture HUD
+
+struct CaptureHUDView: View {
     @Bindable var state: CaptureSessionState
+    let safeTop: CGFloat
+    let safeBottom: CGFloat
+    let hitStore: HUDHitRegionStore
     let onCopy: () -> Void
+    let onCopyRecognizedText: () -> Void
     let onSave: () -> Void
     let onPin: () -> Void
     let onStartLongScreenshot: () -> Void
     let onCancel: () -> Void
     let onNeedsRedraw: () -> Void
 
-    private let drawingTools: [AnnotationTool] = [
-        .rectangle, .ellipse, .arrow, .pen, .highlighter, .text, .counter, .mosaic, .blur, .solidMask
-    ]
+    @State private var toolbarTooltipState = WSTooltipBarState()
+    @State private var stripTooltipState = WSTooltipBarState()
+    @State private var modeTooltipState = WSTooltipBarState()
+    @State private var stripWidth: CGFloat = 320
+    @State private var recognizeBarWidth: CGFloat = 520
+    @Namespace private var glassNamespace
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // Main WeChat-style action bar
-            HStack(spacing: 4) {
-                ForEach(drawingTools) { tool in
-                    toolButton(tool)
-                }
-
-                Divider().frame(height: 18).padding(.horizontal, 2)
-
-                actionIcon(
-                    icon: "eye.slash.fill",
-                    tooltip: L10n.tr("toolbar.tooltip.auto_privacy"),
-                    isActive: state.privacyActive,
-                    isLoading: state.isRunningPrivacy,
-                    tint: .green
-                ) {
-                    state.toggleAutoPrivacy()
-                    onNeedsRedraw()
-                }
-
-                actionIcon(
-                    icon: "text.viewfinder",
-                    tooltip: L10n.tr("toolbar.tooltip.ocr"),
-                    isActive: state.ocrResult != nil,
-                    isLoading: state.isRunningOCR,
-                    tint: .blue
-                ) {
-                    state.runOCR()
-                    onNeedsRedraw()
-                }
-
-                actionIcon(
-                    icon: "qrcode.viewfinder",
-                    tooltip: L10n.tr("toolbar.tooltip.qbar"),
-                    isActive: !state.qrDetections.isEmpty,
-                    isLoading: state.isRunningQR,
-                    tint: .orange
-                ) {
-                    state.runQBarScan()
-                    onNeedsRedraw()
-                }
-
-                actionIcon(
-                    icon: "arrow.up.and.down.text.horizontal",
-                    tooltip: L10n.tr("toolbar.tooltip.long_screenshot"),
-                    isActive: false,
-                    isLoading: false,
-                    tint: .purple
-                ) {
-                    onStartLongScreenshot()
-                }
-
-                Divider().frame(height: 18).padding(.horizontal, 2)
-
-                Button(action: { state.undo(); onNeedsRedraw() }) {
-                    Image(systemName: "arrow.uturn.backward")
-                        .frame(width: 26, height: 26)
-                }
-                .buttonStyle(.plain)
-                .disabled(state.annotations.isEmpty)
-                .help(L10n.tr("toolbar.tooltip.undo"))
-
-                Button(action: { state.redo(); onNeedsRedraw() }) {
-                    Image(systemName: "arrow.uturn.forward")
-                        .frame(width: 26, height: 26)
-                }
-                .buttonStyle(.plain)
-                .disabled(state.redoStack.isEmpty)
-                .help(L10n.tr("toolbar.tooltip.redo"))
-
-                Divider().frame(height: 18).padding(.horizontal, 2)
-
-                Button(action: onPin) {
-                    Image(systemName: "pin.fill")
-                        .frame(width: 26, height: 26)
-                }
-                .buttonStyle(.plain)
-                .help(L10n.tr("toolbar.tooltip.pin"))
-
-                Button(action: onSave) {
-                    Image(systemName: "square.and.arrow.down")
-                        .frame(width: 26, height: 26)
-                }
-                .buttonStyle(.plain)
-                .help(L10n.tr("toolbar.tooltip.save"))
-
-                Button(action: onCancel) {
-                    Image(systemName: "xmark")
-                        .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 26)
-                }
-                .buttonStyle(.plain)
-                .help(L10n.tr("toolbar.tooltip.cancel"))
-
-                Button(action: onCopy) {
-                    Image(systemName: "checkmark")
-                        .fontWeight(.bold)
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 26)
-                        .background(Color(red: 0.03, green: 0.76, blue: 0.38), in: RoundedRectangle(cornerRadius: 6))
-                }
-                .buttonStyle(.plain)
-                .help(L10n.tr("toolbar.tooltip.copy"))
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.18), lineWidth: 1))
-            .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
-
-            // Secondary contextual options bar
-            if state.activeTool != .none || state.privacyActive {
-                HStack(spacing: 10) {
-                    if state.activeTool != .none {
-                        HStack(spacing: 5) {
-                            ForEach([2.0, 4.0, 7.0], id: \.self) { w in
-                                Button {
-                                    state.lineWidth = w
-                                } label: {
-                                    Circle()
-                                        .fill(state.lineWidth == w ? Color.accentColor : Color.secondary.opacity(0.5))
-                                        .frame(width: 5 + w, height: 5 + w)
-                                        .frame(width: 20, height: 20)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-
-                        if !state.activeTool.isRedactionTool || state.activeTool == .solidMask {
-                            Divider().frame(height: 14)
-                            HStack(spacing: 5) {
-                                ForEach(RGBAColor.palette, id: \.self) { col in
-                                    Button {
-                                        state.strokeColor = col
-                                    } label: {
-                                        Circle()
-                                            .fill(Color(nsColor: col.nsColor))
-                                            .frame(width: 15, height: 15)
-                                            .overlay(
-                                                Circle().stroke(
-                                                    state.strokeColor == col ? Color.white : Color.black.opacity(0.25),
-                                                    lineWidth: state.strokeColor == col ? 2 : 0.8
-                                                )
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-
-                    if state.privacyActive {
-                        if state.activeTool != .none { Divider().frame(height: 14) }
-                        Picker("", selection: $state.privacyStyle) {
-                            ForEach(RedactionStyle.allCases) { st in
-                                Text(st.title).tag(st)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 155)
-                        .onChange(of: state.privacyStyle) { _, _ in
-                            state.refreshPreview()
-                            onNeedsRedraw()
-                        }
-
-                        ForEach(PrivacyCategory.allCases, id: \.rawValue) { cat in
-                            privacyCategoryPill(cat, label: cat.label)
-                        }
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.15), lineWidth: 1))
+        GeometryReader { geo in
+            let screenSize = geo.size
+            let activeRect: CGRect? = state.selectionRect ?? state.hoveredWindow?.frame
+            let toolbarLayout: ToolbarLayoutResult? = (state.isSelectionConfirmed ? state.selectionRect : nil).map {
+                CaptureToolbarLayout.compute(
+                    selection: $0,
+                    screenSize: screenSize,
+                    safeTop: safeTop,
+                    safeBottom: safeBottom
+                )
             }
 
-            // QBar QR result banner
-            if !state.qrDetections.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
+            ZStack(alignment: .topLeading) {
+                // 1. Selection / hovered window size badge
+                if let r = activeRect, r.width >= 2, r.height >= 2 {
+                    let prefix = state.selectionRect == nil ? state.hoveredWindow?.ownerName : state.snappedWindowOwner
+                    let badgeOrigin = CaptureToolbarLayout.sizeBadgeOrigin(
+                        selection: r,
+                        toolbarPlacement: state.stage == .selecting ? nil : toolbarLayout?.placement
+                    )
+                    sizeBadge(rect: r, ownerPrefix: prefix)
+                        .offset(x: badgeOrigin.x, y: badgeOrigin.y)
+                        .animation(WSTheme.springAnimation, value: badgeOrigin)
+                        .allowsHitTesting(false)
+                }
+
+                // 2. Selecting stage: bottom Mode Bar (34pt above bottom, or clear of Dock)
+                if state.stage == .selecting {
+                    modeBar
+                        .reportHUDHitRegion("modeBar", store: hitStore)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, max(34, safeBottom + 16))
+                        .transition(WSTheme.popTransition)
+                }
+
+                // 3. Long mode confirmed selection: centered "Start Scrolling Capture" button in toolbar slot
+                if state.stage == .editing, state.mode == .long,
+                   let sel = state.selectionRect, let layout = toolbarLayout {
+                    let btnX = min(max(sel.midX - 96, 12), screenSize.width - 192 - 12)
+                    longStartButton
+                        .reportHUDHitRegion("longStart", store: hitStore)
+                        .offset(x: btnX, y: layout.toolbarOrigin.y)
+                        .transition(WSTheme.popTransition)
+                }
+
+                // 4. Editing stage (Capture mode): Main 6-group Toolbar + Contextual Property Strip
+                if state.stage == .editing, state.mode == .capture, let layout = toolbarLayout {
+                    let toolbarTipDir: WSTooltipDirection = (layout.placement == .above) ? .down : .up
+                    let stripTipDir: WSTooltipDirection = (layout.placement == .above) ? .up : .down
+
+                    mainEditToolbar(tipDirection: toolbarTipDir)
+                        .reportHUDHitRegion("mainToolbar", store: hitStore)
+                        .offset(x: layout.toolbarOrigin.x, y: layout.toolbarOrigin.y)
+                        .transition(WSTheme.popTransition)
+
+                    if let propTool = propertyStripTool {
+                        let alignRight = propTool.isRedactionTool
+                        let sx = layout.stripX(
+                            stripWidth: stripWidth,
+                            alignRight: alignRight,
+                            screenWidth: screenSize.width
+                        )
+                        propertyStrip(for: propTool, tipDirection: stripTipDir)
+                            .background(
+                                GeometryReader { sGeo in
+                                    Color.clear
+                                        .onAppear { stripWidth = sGeo.size.width }
+                                        .onChange(of: sGeo.size.width) { _, w in stripWidth = w }
+                                }
+                            )
+                            .reportHUDHitRegion("propertyStrip", store: hitStore)
+                            .offset(x: sx, y: layout.stripY)
+                            .transition(WSTheme.popTransition)
+                    }
+                }
+
+                // 5. Recognizing stage: Recognize Bar + QR Capsules + Optional OCR Text Side Panel
+                if state.stage == .recognizing, let sel = state.selectionRect, let layout = toolbarLayout {
+                    let recTipDir: WSTooltipDirection = (layout.placement == .above) ? .down : .up
+                    let rx = min(
+                        max(layout.toolbarOrigin.x + layout.toolbarWidth - recognizeBarWidth, 12),
+                        max(12, screenSize.width - recognizeBarWidth - 12)
+                    )
+
+                    recognizeBar(tipDirection: recTipDir)
+                        .background(
+                            GeometryReader { rGeo in
+                                Color.clear
+                                    .onAppear { recognizeBarWidth = rGeo.size.width }
+                                    .onChange(of: rGeo.size.width) { _, w in recognizeBarWidth = w }
+                            }
+                        )
+                        .reportHUDHitRegion("recognizeBar", store: hitStore)
+                        .offset(x: rx, y: layout.toolbarOrigin.y)
+                        .transition(WSTheme.popTransition)
+
+                    // Floating QR capsules (5pt below each QR box)
                     ForEach(state.qrDetections) { qr in
-                        HStack(spacing: 8) {
-                            Image(systemName: "qrcode")
-                                .foregroundStyle(.orange)
-                            Text(qr.payload)
-                                .font(.system(size: 12, design: .monospaced))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            if qr.usedSuperResolution {
-                                Text(L10n.tr("toolbar.qr.sr_badge"))
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Color.orange.opacity(0.2), in: Capsule())
-                            }
-                            Spacer(minLength: 4)
-                            Button(L10n.tr("toolbar.qr.copy")) {
-                                ImageUtils.copyTextToPasteboard(qr.payload)
-                                state.statusMessage = L10n.tr("status.qr.copied")
-                            }
-                            .controlSize(.small)
-                            if let url = URL(string: qr.payload), url.scheme == "http" || url.scheme == "https" {
-                                Button(L10n.tr("toolbar.qr.open")) {
-                                    NSWorkspace.shared.open(url)
-                                }
-                                .controlSize(.small)
+                        let s = state.display.scaleFactor
+                        let qrViewRect = CGRect(
+                            x: sel.minX + qr.rect.minX / s,
+                            y: sel.minY + qr.rect.minY / s,
+                            width: qr.rect.width / s,
+                            height: qr.rect.height / s
+                        )
+                        let capsuleX = min(max(qrViewRect.minX, 12), max(12, screenSize.width - 360))
+                        let capsuleY = min(qrViewRect.maxY + 5, screenSize.height - safeBottom - 44)
+                        qrCapsule(qr)
+                            .reportHUDHitRegion("qr_\(qr.id.uuidString)", store: hitStore)
+                            .offset(x: capsuleX, y: capsuleY)
+                    }
+
+                    // Side OCR text panel (330pt wide, 16pt right of selection or 16pt left)
+                    if state.showTextPanel, let ocr = state.ocrResult, !ocr.lines.isEmpty {
+                        let panelW: CGFloat = 330
+                        let maxPanelH = max(180, screenSize.height - safeTop - safeBottom - 24)
+                        let panelH = min(max(260, sel.height), maxPanelH)
+                        let rightX = sel.maxX + 16
+                        let panelX = (rightX + panelW <= screenSize.width - 12)
+                            ? rightX
+                            : max(12, sel.minX - 16 - panelW)
+                        let panelY = min(
+                            max(sel.minY, safeTop + 8),
+                            max(safeTop + 8, screenSize.height - safeBottom - panelH - 8)
+                        )
+                        ocrTextPanel(ocr: ocr, width: panelW, height: panelH)
+                            .reportHUDHitRegion("ocrPanel", store: hitStore)
+                            .offset(x: panelX, y: panelY)
+                            .transition(WSTheme.popTransition)
+                    }
+                }
+
+                // 6. Transient status pill centered above selection
+                if let banner = state.transientBanner, let sel = state.selectionRect {
+                    let pillY = max(safeTop + 10, sel.minY - 48)
+                    Text(banner)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 15)
+                        .frame(height: 34)
+                        .wsGlass(in: Capsule(), isDarkOverlay: true)
+                        .position(x: min(max(sel.midX, 120), screenSize.width - 120), y: pillY + 17)
+                        .allowsHitTesting(false)
+                        .transition(WSTheme.popTransition)
+                }
+            }
+            .coordinateSpace(name: "captureHUD")
+            .animation(WSTheme.springAnimation, value: state.stage)
+            .animation(WSTheme.springAnimation, value: state.activeTool)
+            .animation(WSTheme.springAnimation, value: state.showTextPanel)
+            .animation(WSTheme.springAnimation, value: state.transientBanner)
+        }
+        .environment(\.locale, L10n.currentLocale)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var propertyStripTool: AnnotationTool? {
+        if state.activeTool != .none { return state.activeTool }
+        if let id = state.selectedAnnotationID,
+           let item = state.annotations.first(where: { $0.id == id }) {
+            return item.tool
+        }
+        return nil
+    }
+
+    // MARK: - Size Badge
+
+    private func sizeBadge(rect: CGRect, ownerPrefix: String?) -> some View {
+        let s = state.display.scaleFactor
+        let pw = Int((rect.width * s).rounded())
+        let ph = Int((rect.height * s).rounded())
+        let label = (ownerPrefix.map { !$0.isEmpty ? "\($0)  \(pw) × \(ph)" : "\(pw) × \(ph)" }) ?? "\(pw) × \(ph)"
+        return Text(label)
+            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+            .wsGlass(in: Capsule(), isDarkOverlay: true)
+    }
+
+    // MARK: - Bottom Mode Bar (Selecting)
+
+    private var modeBar: some View {
+        WSGlassContainer {
+            HStack(spacing: WSTheme.groupSpacing) {
+                WSGlassGroup(spacing: 0) {
+                    modeSegmentButton(
+                        mode: .capture,
+                        icon: "viewfinder",
+                        title: L10n.tr("capture.mode.capture"),
+                        otherTitle: L10n.tr("capture.mode.long")
+                    )
+                    modeSegmentButton(
+                        mode: .long,
+                        icon: "arrow.up.and.down.text.horizontal",
+                        title: L10n.tr("capture.mode.long"),
+                        otherTitle: L10n.tr("capture.mode.capture")
+                    )
+                }
+
+                WSGlassGroup {
+                    WSIconButton(
+                        id: "mode.cancel",
+                        systemImage: "xmark",
+                        title: L10n.tr("toolbar.tooltip.cancel"),
+                        shortcut: "esc",
+                        tooltipState: modeTooltipState,
+                        tooltipDirection: .up,
+                        tooltipEdge: .trailing,
+                        action: onCancel
+                    )
+                }
+            }
+        }
+    }
+
+    private func modeSegmentButton(mode: CaptureMode, icon: String, title: String, otherTitle: String) -> some View {
+        let active = (state.mode == mode)
+        return Button {
+            modeTooltipState.hideImmediately()
+            state.mode = mode
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .medium))
+                Text(title)
+                    .font(.system(size: 13, weight: active ? .semibold : .regular))
+            }
+            .foregroundStyle(.white)
+            .padding(.leading, 12)
+            .padding(.trailing, 16)
+            .frame(height: WSTheme.iconButtonSize)
+            .background(active ? WSTheme.controlFillActive : .clear, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(WSScalePressButtonStyle())
+        .wsTooltip(
+            id: "mode.\(mode.rawValue)",
+            title: active ? title : L10n.tr("capture.mode.switch_to", title),
+            shortcut: active ? nil : "⇥",
+            barState: modeTooltipState,
+            direction: .up
+        )
+    }
+
+    // MARK: - Long Mode Start Button
+
+    private var longStartButton: some View {
+        WSGlassContainer {
+            HStack(spacing: WSTheme.groupSpacing) {
+                WSGlassGroup {
+                    WSIconButton(
+                        id: "longstart.cancel",
+                        systemImage: "xmark",
+                        title: L10n.tr("toolbar.tooltip.cancel"),
+                        shortcut: "esc",
+                        tooltipState: toolbarTooltipState,
+                        action: onCancel
+                    )
+                }
+
+                Button(action: onStartLongScreenshot) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "arrow.up.and.down.text.horizontal")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text(L10n.tr("capture.long.start"))
+                            .font(.system(size: 13.5, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .frame(height: WSTheme.groupHeight)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(WSScalePressButtonStyle())
+                .wsProminentGreenGlass(in: Capsule())
+            }
+        }
+    }
+
+    // MARK: - Main 6-Group Edit Toolbar (632pt)
+
+    private func mainEditToolbar(tipDirection: WSTooltipDirection) -> some View {
+        WSGlassContainer(spacing: WSTheme.groupSpacing) {
+            HStack(spacing: WSTheme.groupSpacing) {
+                // Group 1: Undo / Redo (78pt)
+                WSGlassGroup {
+                    WSIconButton(
+                        id: "tb.undo",
+                        systemImage: "arrow.uturn.backward",
+                        title: L10n.tr("toolbar.tooltip.undo"),
+                        shortcut: "⌘Z",
+                        isDisabled: !state.canUndo,
+                        tooltipState: toolbarTooltipState,
+                        tooltipDirection: tipDirection,
+                        tooltipEdge: .leading
+                    ) {
+                        state.undo()
+                        onNeedsRedraw()
+                    }
+                    WSIconButton(
+                        id: "tb.redo",
+                        systemImage: "arrow.uturn.forward",
+                        title: L10n.tr("toolbar.tooltip.redo"),
+                        shortcut: "⇧⌘Z",
+                        isDisabled: !state.canRedo,
+                        tooltipState: toolbarTooltipState,
+                        tooltipDirection: tipDirection
+                    ) {
+                        state.redo()
+                        onNeedsRedraw()
+                    }
+                }
+
+                // Group 2: 7 Annotation Tools (258pt)
+                WSGlassGroup {
+                    WSIconButton(
+                        id: "tb.shape",
+                        systemImage: "square.on.circle",
+                        title: L10n.tr("tool.shape"),
+                        shortcut: "1",
+                        isSelected: state.activeTool.isShapeTool,
+                        tooltipState: toolbarTooltipState,
+                        tooltipDirection: tipDirection
+                    ) {
+                        state.toggleShapeGroup()
+                        onNeedsRedraw()
+                    }
+                    WSIconButton(
+                        id: "tb.arrow",
+                        systemImage: "arrow.up.right",
+                        title: L10n.tr("tool.arrow"),
+                        shortcut: "2",
+                        isSelected: state.activeTool == .arrow,
+                        tooltipState: toolbarTooltipState,
+                        tooltipDirection: tipDirection
+                    ) {
+                        state.toggleTool(.arrow)
+                        onNeedsRedraw()
+                    }
+                    WSIconButton(
+                        id: "tb.pen",
+                        systemImage: "pencil.tip",
+                        title: L10n.tr("tool.pen"),
+                        shortcut: "3",
+                        isSelected: state.activeTool == .pen,
+                        tooltipState: toolbarTooltipState,
+                        tooltipDirection: tipDirection
+                    ) {
+                        state.toggleTool(.pen)
+                        onNeedsRedraw()
+                    }
+                    WSIconButton(
+                        id: "tb.highlighter",
+                        systemImage: "highlighter",
+                        title: L10n.tr("tool.highlighter"),
+                        shortcut: "4",
+                        isSelected: state.activeTool == .highlighter,
+                        tooltipState: toolbarTooltipState,
+                        tooltipDirection: tipDirection
+                    ) {
+                        state.toggleTool(.highlighter)
+                        onNeedsRedraw()
+                    }
+                    WSIconButton(
+                        id: "tb.text",
+                        systemImage: "textformat",
+                        title: L10n.tr("tool.text"),
+                        shortcut: "5",
+                        isSelected: state.activeTool == .text,
+                        tooltipState: toolbarTooltipState,
+                        tooltipDirection: tipDirection
+                    ) {
+                        state.toggleTool(.text)
+                        onNeedsRedraw()
+                    }
+                    WSIconButton(
+                        id: "tb.counter",
+                        systemImage: "1.circle",
+                        title: L10n.tr("tool.counter"),
+                        shortcut: "6",
+                        isSelected: state.activeTool == .counter,
+                        tooltipState: toolbarTooltipState,
+                        tooltipDirection: tipDirection
+                    ) {
+                        state.toggleTool(.counter)
+                        onNeedsRedraw()
+                    }
+                    WSIconButton(
+                        id: "tb.redact",
+                        systemImage: "checkerboard.rectangle",
+                        title: L10n.tr("tool.redact"),
+                        shortcut: "7",
+                        isSelected: state.activeTool.isRedactionTool,
+                        tooltipState: toolbarTooltipState,
+                        tooltipDirection: tipDirection
+                    ) {
+                        state.toggleRedactGroup()
+                        onNeedsRedraw()
+                    }
+                }
+
+                // Group 3: Recognize / Long Capture (78pt)
+                WSGlassGroup {
+                    WSIconButton(
+                        id: "tb.recognize",
+                        systemImage: "text.viewfinder",
+                        title: L10n.tr("toolbar.tooltip.ocr"),
+                        shortcut: "O",
+                        isSelected: state.stage == .recognizing,
+                        isLoading: state.isRunningRecognition,
+                        tooltipState: toolbarTooltipState,
+                        tooltipDirection: tipDirection
+                    ) {
+                        state.runRecognition()
+                        onNeedsRedraw()
+                    }
+                    WSIconButton(
+                        id: "tb.long",
+                        systemImage: "arrow.up.and.down.text.horizontal",
+                        title: L10n.tr("toolbar.tooltip.long_screenshot"),
+                        shortcut: "L",
+                        tooltipState: toolbarTooltipState,
+                        tooltipDirection: tipDirection,
+                        action: onStartLongScreenshot
+                    )
+                }
+
+                // Group 4: Pin / Save (78pt)
+                WSGlassGroup {
+                    WSIconButton(
+                        id: "tb.pin",
+                        systemImage: "pin",
+                        title: L10n.tr("toolbar.tooltip.pin"),
+                        shortcut: "P",
+                        tooltipState: toolbarTooltipState,
+                        tooltipDirection: tipDirection,
+                        action: onPin
+                    )
+                    WSIconButton(
+                        id: "tb.save",
+                        systemImage: "square.and.arrow.down",
+                        title: L10n.tr("toolbar.tooltip.save"),
+                        shortcut: "⌘S",
+                        tooltipState: toolbarTooltipState,
+                        tooltipDirection: tipDirection,
+                        action: onSave
+                    )
+                }
+
+                // Group 5: Cancel (42pt)
+                WSGlassGroup {
+                    WSIconButton(
+                        id: "tb.cancel",
+                        systemImage: "xmark",
+                        title: L10n.tr("toolbar.tooltip.cancel"),
+                        shortcut: "esc",
+                        tooltipState: toolbarTooltipState,
+                        tooltipDirection: tipDirection,
+                        action: onCancel
+                    )
+                }
+
+                // Group 6: Done (58pt)
+                WSDoneButton(
+                    id: "tb.done",
+                    title: L10n.tr("toolbar.tooltip.copy"),
+                    shortcut: "↩",
+                    tooltipState: toolbarTooltipState,
+                    tooltipDirection: tipDirection,
+                    tooltipEdge: .trailing,
+                    action: onCopy
+                )
+            }
+        }
+    }
+
+    // MARK: - Contextual Property Strip (height 38)
+
+    private func propertyStrip(for tool: AnnotationTool, tipDirection: WSTooltipDirection) -> some View {
+        HStack(spacing: 10) {
+            if tool.isShapeTool {
+                WSSegmentedControl(
+                    options: ShapeSubtool.allCases,
+                    selection: Binding(
+                        get: { state.lastShapeSubtool },
+                        set: { state.selectShapeSubtool($0); onNeedsRedraw() }
+                    ),
+                    label: \.title
+                )
+            } else if tool.isRedactionTool {
+                WSSegmentedControl(
+                    options: RedactionStyle.allCases,
+                    selection: Binding(
+                        get: { state.privacyStyle },
+                        set: { state.selectRedactionStyle($0); onNeedsRedraw() }
+                    ),
+                    label: \.title
+                )
+            }
+
+            // Size tier dots (Thin / Medium / Thick or Small / Medium / Large)
+            HStack(spacing: 2) {
+                ForEach(AnnotationSizeTier.allCases) { tier in
+                    WSSizeDotButton(
+                        id: "strip.size.\(tier.rawValue)",
+                        tier: tier,
+                        tool: tool,
+                        isSelected: state.currentSizeTier == tier,
+                        tooltipState: stripTooltipState,
+                        tooltipDirection: tipDirection
+                    ) {
+                        state.currentSizeTier = tier
+                        onNeedsRedraw()
+                    }
+                }
+            }
+            .padding(.leading, (tool.isShapeTool || tool.isRedactionTool) ? 0 : 4)
+
+            WSStripDivider()
+
+            if tool.isRedactionTool {
+                autoPrivacyControls
+            } else {
+                // 8 ink swatches
+                HStack(spacing: 2) {
+                    ForEach(RGBAColor.palette, id: \.self) { col in
+                        WSColorSwatchButton(
+                            id: "strip.ink.\(col.localizationKey)",
+                            color: col,
+                            isSelected: state.currentToolColor == col,
+                            tooltipState: stripTooltipState,
+                            tooltipDirection: tipDirection
+                        ) {
+                            state.currentToolColor = col
+                            onNeedsRedraw()
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.leading, 4)
+        .padding(.trailing, 12)
+        .frame(height: WSTheme.stripHeight)
+        .wsGlass(in: Capsule(), isDarkOverlay: true)
+        .wsGlassID("propertyStrip", in: glassNamespace)
+    }
+
+    @ViewBuilder
+    private var autoPrivacyControls: some View {
+        HStack(spacing: 8) {
+            Text(L10n.tr("capture.redact.auto"))
+                .font(.system(size: 12.5))
+                .foregroundStyle(.white)
+
+            Toggle("", isOn: Binding(
+                get: { state.privacyActive },
+                set: {
+                    state.setAutoPrivacyEnabled($0)
+                    onNeedsRedraw()
+                }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .tint(WSTheme.accentFill)
+            .labelsHidden()
+
+            if state.isRunningPrivacy {
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.78)
+            } else if state.privacyActive {
+                let nonEmptyCats = PrivacyCategory.allCases.filter { cat in
+                    state.privacyRegions.contains(where: { $0.category == cat })
+                }
+                if nonEmptyCats.isEmpty {
+                    Text(L10n.tr("capture.redact.none"))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color.white.opacity(0.68))
+                } else {
+                    HStack(spacing: 4) {
+                        ForEach(nonEmptyCats, id: \.rawValue) { cat in
+                            let matching = state.privacyRegions.filter { $0.category == cat }
+                            let enabled = matching.contains(where: \.enabled)
+                            WSChipButton(
+                                title: cat.label,
+                                count: matching.count,
+                                isSelected: enabled
+                            ) {
+                                state.setPrivacyCategory(cat, enabled: !enabled)
+                                onNeedsRedraw()
                             }
                         }
                     }
                 }
-                .padding(8)
-                .frame(maxWidth: 560)
-                .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.45), lineWidth: 1))
             }
+        }
+    }
 
-            // Interactive OCR panel (Paragraphs / Lines mode + Drag Select + One-Click Mask)
-            if let ocr = state.ocrResult, !ocr.lines.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+    // MARK: - Recognize Bar (02-capture.md)
+
+    private func recognizeBar(tipDirection: WSTooltipDirection) -> some View {
+        let totalLines = state.ocrResult?.lines.count ?? 0
+        let selectedLines = state.selectedOCRLineIDs.count
+        let allSelected = totalLines > 0 && selectedLines == totalLines
+
+        return WSGlassContainer(spacing: WSTheme.groupSpacing) {
+            HStack(spacing: WSTheme.groupSpacing) {
+                // Back button group
+                WSGlassGroup {
+                    WSIconButton(
+                        id: "rec.back",
+                        systemImage: "chevron.left",
+                        title: L10n.tr("toolbar.ocr.back"),
+                        shortcut: "esc",
+                        tooltipState: toolbarTooltipState,
+                        tooltipDirection: tipDirection,
+                        tooltipEdge: .leading
+                    ) {
+                        state.exitRecognition()
+                        onNeedsRedraw()
+                    }
+                }
+
+                // Selection count + Select All + Redact + Show Text
+                if totalLines > 0 {
                     HStack(spacing: 6) {
-                        Text(L10n.tr("toolbar.ocr.header", state.selectedOCRLineIDs.count, ocr.lines.count))
-                            .font(.caption.bold())
+                        Text(L10n.tr("toolbar.ocr.header", selectedLines, totalLines))
+                            .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.leading, 8)
+                            .padding(.trailing, 4)
 
-                        Picker("", selection: $state.ocrViewMode) {
-                            ForEach(OCRViewMode.allCases) { mode in
-                                Text(mode.title).tag(mode)
+                        WSChipButton(
+                            title: L10n.tr(allSelected ? "toolbar.ocr.select_none" : "toolbar.ocr.select_all"),
+                            isSelected: false
+                        ) {
+                            if let ocr = state.ocrResult {
+                                state.selectedOCRLineIDs = allSelected ? [] : Set(ocr.lines.map(\.id))
+                                onNeedsRedraw()
                             }
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 145)
 
-                        Spacer()
-
-                        Button(L10n.tr(state.selectedOCRLineIDs.count == ocr.lines.count ? "toolbar.ocr.select_none" : "toolbar.ocr.select_all")) {
-                            if state.selectedOCRLineIDs.count == ocr.lines.count {
-                                state.selectedOCRLineIDs.removeAll()
-                            } else {
-                                state.selectedOCRLineIDs = Set(ocr.lines.map(\.id))
-                            }
-                            onNeedsRedraw()
-                        }
-                        .controlSize(.small)
-
-                        Button(L10n.tr("toolbar.ocr.mask")) {
+                        WSChipButton(
+                            title: L10n.tr("toolbar.ocr.mask"),
+                            isSelected: false
+                        ) {
                             state.maskSelectedOCRLines()
                             onNeedsRedraw()
                         }
-                        .controlSize(.small)
-                        .disabled(state.selectedOCRLineIDs.isEmpty)
-                        .help(L10n.tr("toolbar.ocr.mask_tooltip"))
+                        .disabled(selectedLines == 0)
+                        .opacity(selectedLines == 0 ? 0.4 : 1)
 
-                        Button(L10n.tr("toolbar.ocr.copy_text")) {
-                            if let txt = state.selectedOCRText() {
-                                ImageUtils.copyTextToPasteboard(txt)
-                                state.statusMessage = L10n.tr("status.ocr.copied_lines", state.selectedOCRLineIDs.count)
-                            }
-                        }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(state.selectedOCRLineIDs.isEmpty)
-                    }
-
-                    ScrollView {
-                        if state.ocrViewMode == .paragraphs {
-                            Text(state.selectedOCRText() ?? ocr.fullText)
-                                .font(.system(size: 12))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(4)
-                        } else {
-                            LazyVStack(alignment: .leading, spacing: 3) {
-                                ForEach(ocr.lines) { line in
-                                    let isSelected = state.selectedOCRLineIDs.contains(line.id)
-                                    HStack(spacing: 6) {
-                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                            .font(.caption)
-                                            .foregroundStyle(isSelected ? .blue : .secondary)
-                                        Text(line.text)
-                                            .font(.system(size: 12))
-                                            .lineLimit(2)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                        Button {
-                                            ImageUtils.copyTextToPasteboard(line.text)
-                                            state.statusMessage = L10n.tr("status.ocr.copied_line")
-                                        } label: {
-                                            Image(systemName: "doc.on.doc")
-                                                .font(.caption2)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .foregroundStyle(.secondary)
-                                    }
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3)
-                                    .background(
-                                        isSelected ? Color.blue.opacity(0.14) : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 5)
-                                    )
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        if isSelected { state.selectedOCRLineIDs.remove(line.id) }
-                                        else { state.selectedOCRLineIDs.insert(line.id) }
-                                        onNeedsRedraw()
-                                    }
-                                }
-                            }
+                        WSChipButton(
+                            title: L10n.tr(state.showTextPanel ? "toolbar.ocr.hide_text" : "toolbar.ocr.show_text"),
+                            isSelected: state.showTextPanel
+                        ) {
+                            state.showTextPanel.toggle()
                         }
                     }
-                    .frame(maxHeight: 150)
+                    .padding(.horizontal, 6)
+                    .frame(height: WSTheme.groupHeight)
+                    .wsGlass(in: Capsule(), isDarkOverlay: true)
+
+                    // Copy Text primary button
+                    Button(action: onCopyRecognizedText) {
+                        Text(L10n.tr("toolbar.ocr.copy_text"))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .frame(height: WSTheme.groupHeight)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(WSScalePressButtonStyle())
+                    .wsProminentGreenGlass(in: Capsule())
+                    .disabled(selectedLines == 0)
+                    .opacity(selectedLines == 0 ? 0.45 : 1.0)
                 }
-                .padding(10)
-                .frame(width: 560)
-                .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.blue.opacity(0.4), lineWidth: 1))
-            }
-
-            if let msg = state.statusMessage {
-                Text(msg)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(.ultraThickMaterial, in: Capsule())
             }
         }
-        .environment(\.locale, L10n.currentLocale)
     }
 
-    @ViewBuilder
-    private func toolButton(_ tool: AnnotationTool) -> some View {
-        let selected = state.activeTool == tool
-        Button {
-            state.activeTool = selected ? .none : tool
-        } label: {
-            Image(systemName: tool.systemImage)
-                .font(.system(size: 13.5))
-                .foregroundStyle(selected ? .white : .primary)
-                .frame(width: 26, height: 26)
-                .background(selected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+    // MARK: - QR Floating Capsule (height 36)
+
+    private func qrCapsule(_ qr: QBarDetection) -> some View {
+        let displayPayload: String = qr.payload.hasPrefix("https://")
+            ? String(qr.payload.dropFirst("https://".count))
+            : qr.payload
+        let openURL: URL? = {
+            guard let url = URL(string: qr.payload),
+                  url.scheme == "http" || url.scheme == "https" else { return nil }
+            return url
+        }()
+
+        return HStack(spacing: 10) {
+            Text(displayPayload)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 220, alignment: .leading)
+
+            HStack(spacing: 4) {
+                if let url = openURL {
+                    WSChipButton(title: L10n.tr("toolbar.qr.open"), isSelected: true) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                WSChipButton(title: L10n.tr("toolbar.qr.copy"), isSelected: true) {
+                    ImageUtils.copyTextToPasteboard(qr.payload)
+                    state.showTransientBanner(L10n.tr("pin.toast.copied_image"), duration: 1.0)
+                }
+            }
         }
-        .buttonStyle(.plain)
-        .help(tool.title)
+        .padding(.leading, 13)
+        .padding(.trailing, 5)
+        .frame(height: 36)
+        .wsGlass(in: Capsule(), isDarkOverlay: true)
     }
 
-    @ViewBuilder
-    private func actionIcon(
-        icon: String,
-        tooltip: String,
-        isActive: Bool,
-        isLoading: Bool,
-        tint: Color,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Group {
-                if isLoading {
-                    ProgressView().controlSize(.small)
+    // MARK: - OCR Text Side Panel (width 330, cornerRadius 20)
+
+    private func ocrTextPanel(ocr: OCRResult, width: CGFloat, height: CGFloat) -> some View {
+        let formatted = state.selectedOCRText()
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                WSSegmentedControl(
+                    options: OCRViewMode.allCases,
+                    selection: $state.ocrViewMode,
+                    label: \.title
+                )
+                Spacer()
+            }
+
+            ScrollView {
+                if let text = formatted, !text.isEmpty {
+                    Text(text)
+                        .font(.system(size: 14))
+                        .lineSpacing(6)
+                        .foregroundStyle(.white)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    Image(systemName: icon)
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(isActive ? .white : tint)
+                    Text(L10n.tr("toolbar.ocr.no_selection"))
+                        .font(.system(size: 14))
+                        .foregroundStyle(Color.white.opacity(0.55))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 8)
                 }
             }
-            .frame(width: 26, height: 26)
-            .background(isActive ? tint : Color.clear, in: RoundedRectangle(cornerRadius: 6))
         }
-        .buttonStyle(.plain)
-        .help(tooltip)
-    }
-
-    @ViewBuilder
-    private func privacyCategoryPill(_ cat: PrivacyCategory, label: String) -> some View {
-        let matching = state.privacyRegions.filter { $0.category == cat }
-        if !matching.isEmpty {
-            let anyEnabled = matching.contains(where: \.enabled)
-            Button {
-                state.setPrivacyCategory(cat, enabled: !anyEnabled)
-                onNeedsRedraw()
-            } label: {
-                Text("\(label) (\(matching.count))")
-                    .font(.caption2.weight(.medium))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(anyEnabled ? Color.green.opacity(0.25) : Color.secondary.opacity(0.15), in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
+        .padding(16)
+        .frame(width: width, height: height, alignment: .topLeading)
+        .wsGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), isDarkOverlay: true)
     }
 }

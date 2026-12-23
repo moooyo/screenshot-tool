@@ -7,7 +7,7 @@ public enum SaveImageFormat: String, CaseIterable, Identifiable, Sendable {
     case jpg
 
     public var id: String { rawValue }
-    public var displayName: String { rawValue.uppercased() }
+    public var displayName: String { self == .png ? "PNG" : "JPEG" }
     public var fileExtension: String { rawValue }
     public var contentType: UTType { self == .png ? .png : .jpeg }
 }
@@ -28,6 +28,8 @@ public final class WeSnapSettings: @unchecked Sendable {
         static let autoSaveWithoutDialog = "weSnap.autoSaveWithoutDialog"
         static let saveFormat = "weSnap.saveFormat"
         static let privacyThreshold = "privacyConfidenceThreshold"
+        static let privacyCategories = "weSnap.privacyCategories"
+        static let redactionStyle = "weSnap.redactionStyle"
         static let appLanguage = "weSnap.appLanguage"
         static let hasRequestedScreenRecordingPermission = "weSnap.hasRequestedScreenRecordingPermission"
         static let hasRequestedAccessibilityPermission = "weSnap.hasRequestedAccessibilityPermission"
@@ -118,6 +120,55 @@ public final class WeSnapSettings: @unchecked Sendable {
             return v > 0 ? v : 0.55
         }
         set { defaults.set(newValue, forKey: Keys.privacyThreshold) }
+    }
+
+    /// Distinguishes "never set" (returns default `[0, 1, 2, 3]`) from an explicitly saved empty array `[]`.
+    public var privacyCategories: Set<PrivacyCategory> {
+        get {
+            guard defaults.object(forKey: Keys.privacyCategories) != nil,
+                  let raw = defaults.array(forKey: Keys.privacyCategories) as? [Int] else {
+                return PrivacyCategory.defaultEnabled
+            }
+            return Set(raw.compactMap(PrivacyCategory.init(rawValue:)))
+        }
+        set {
+            let sorted = newValue.map(\.rawValue).sorted()
+            defaults.set(sorted, forKey: Keys.privacyCategories)
+        }
+    }
+
+    public var redactionStyle: RedactionStyle {
+        get {
+            guard let raw = defaults.string(forKey: Keys.redactionStyle),
+                  let style = RedactionStyle(rawValue: raw) else {
+                return .mosaic
+            }
+            return style
+        }
+        set { defaults.set(newValue.rawValue, forKey: Keys.redactionStyle) }
+    }
+
+    public static var desktopDirectory: URL { fallbackDesktopDirectory }
+    public static var picturesDirectory: URL {
+        FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first ?? fallbackDesktopDirectory
+    }
+    public static var downloadsDirectory: URL {
+        FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? fallbackDesktopDirectory
+    }
+
+    /// Localized display name for a save folder (Desktop / Pictures / Downloads / folder display name).
+    public static func displayName(forFolder url: URL) -> String {
+        let std = url.standardizedFileURL.path
+        if std == desktopDirectory.standardizedFileURL.path {
+            return L10n.tr("prefs.saving.desktop")
+        }
+        if std == picturesDirectory.standardizedFileURL.path {
+            return L10n.tr("prefs.saving.pictures")
+        }
+        if std == downloadsDirectory.standardizedFileURL.path {
+            return L10n.tr("prefs.saving.downloads")
+        }
+        return FileManager.default.displayName(atPath: std)
     }
 
     public func suggestedFilename(prefix: String = "WeSnap", date: Date = Date()) -> String {
