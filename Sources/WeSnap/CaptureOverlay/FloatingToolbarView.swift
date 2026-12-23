@@ -589,7 +589,7 @@ struct CaptureHUDView: View {
                     )
                 }
 
-                // Group 6: Done (58pt)
+                // Group 6: Done (42pt)
                 WSDoneButton(
                     id: "tb.done",
                     title: L10n.tr("toolbar.tooltip.copy"),

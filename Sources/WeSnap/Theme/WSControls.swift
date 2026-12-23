@@ -72,7 +72,7 @@ struct WSIconButton: View {
     }
 }
 
-/// Prominent 58 × 42 green checkmark Done button (01-foundation.md).
+/// Prominent 42 × 42 translucent emerald Liquid Glass checkmark Done button.
 struct WSDoneButton: View {
     let id: String
     let title: String
@@ -82,6 +82,7 @@ struct WSDoneButton: View {
     var tooltipEdge: WSTooltipEdge = .trailing
     let action: () -> Void
 
+    @State private var isHovered = false
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -96,8 +97,10 @@ struct WSDoneButton: View {
                 shortcut: shortcut,
                 barState: tooltipState,
                 direction: tooltipDirection,
-                edge: tooltipEdge
+                edge: tooltipEdge,
+                isHoveredBinding: $isHovered
             )
+            .animation(WSTheme.hoverAnimation, value: isHovered)
     }
 
     @ViewBuilder
@@ -108,13 +111,15 @@ struct WSDoneButton: View {
                 action()
             } label: {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 16, weight: .bold))
-                    .frame(width: 22, height: 22)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: WSTheme.doneButtonWidth, height: WSTheme.groupHeight)
+                    .background(isHovered ? Color.white.opacity(0.14) : Color.clear, in: Circle())
+                    .contentShape(Circle())
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
-            .controlSize(.extraLarge)
-            .tint(WSTheme.accentFill)
+            .buttonStyle(WSScalePressButtonStyle())
+            .glassEffect(.regular.tint(WSGlassConfig.doneOverlayTint).interactive(), in: Circle())
+            .materialActiveAppearance(.active)
             .focusEffectDisabled()
         } else {
             Button {
@@ -122,7 +127,7 @@ struct WSDoneButton: View {
                 action()
             } label: {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: 16, weight: .semibold))
             }
             .buttonStyle(WSProminentCapsuleButtonStyle(width: WSTheme.doneButtonWidth, height: WSTheme.groupHeight))
             .focusEffectDisabled()

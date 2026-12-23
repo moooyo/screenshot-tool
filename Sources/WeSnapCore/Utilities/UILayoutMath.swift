@@ -30,7 +30,7 @@ public struct ToolbarLayoutResult: Equatable, Sendable {
 }
 
 public enum CaptureToolbarLayout {
-    public static let toolbarWidth: CGFloat = 632
+    public static let toolbarWidth: CGFloat = 616
     public static let toolbarHeight: CGFloat = 42
     public static let stripHeight: CGFloat = 38
 

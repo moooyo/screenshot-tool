@@ -78,7 +78,7 @@ enum WSTheme {
     static let groupPadding: CGFloat = 4
     static let groupItemSpacing: CGFloat = 2
     static let groupSpacing: CGFloat = 8
-    static let doneButtonWidth: CGFloat = 58
+    static let doneButtonWidth: CGFloat = 42
     static let stripHeight: CGFloat = 38
     static let swatchButtonSize: CGFloat = 26
     static let swatchDiameter: CGFloat = 16

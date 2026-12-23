@@ -406,7 +406,7 @@ struct WeSnapCoreTests {
         let selCenter = CGRect(x: 400, y: 200, width: 500, height: 300)
         let below = CaptureToolbarLayout.compute(selection: selCenter, screenSize: screen, safeTop: 32, safeBottom: 60)
         #expect(below.placement == .below)
-        #expect(below.toolbarOrigin.x == CGFloat(900 - 632))
+        #expect(below.toolbarOrigin.x == CGFloat(900 - CaptureToolbarLayout.toolbarWidth))
         #expect(below.toolbarOrigin.y == 514.0)
         #expect(below.stripY == 564.0)
 
@@ -432,7 +432,7 @@ struct WeSnapCoreTests {
         // Right clamping when selection exceeds right margin
         let selRight = CGRect(x: 1400, y: 200, width: 40, height: 100)
         let clampedRight = CaptureToolbarLayout.compute(selection: selRight, screenSize: screen, safeTop: 32, safeBottom: 60)
-        #expect(clampedRight.toolbarOrigin.x == CGFloat(1440 - 632 - 12))
+        #expect(clampedRight.toolbarOrigin.x == CGFloat(1440 - CaptureToolbarLayout.toolbarWidth - 12))
     }
 
     @Test("HistoryGridLayout computes justified full rows, unfilled last rows, and clamped extreme ratios")
