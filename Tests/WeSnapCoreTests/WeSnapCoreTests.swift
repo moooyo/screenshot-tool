@@ -582,4 +582,20 @@ struct WeSnapCoreTests {
         settings.redactionStyle = .blur
         #expect(settings.redactionStyle == .blur)
     }
+
+    @Test("RedactionPreviewSpec loads localized Chinese and English previews with valid regions")
+    func testLocalizedRedactionPreviewSpec() throws {
+        let zh = try #require(RedactionPreviewSpec.load(language: .zhHans))
+        #expect(zh.image.width == 1272 && zh.image.height == 412)
+        #expect(zh.spec.regions.count == 8)
+
+        let en = try #require(RedactionPreviewSpec.load(language: .en))
+        #expect(en.image.width == 1272 && en.image.height == 412)
+        #expect(en.spec.regions.count == 8)
+        for r in en.spec.regions {
+            #expect(r.x >= 0 && r.y >= 0 && r.width > 0 && r.height > 0)
+            #expect(r.x + r.width <= 1.01 && r.y + r.height <= 1.01)
+            #expect(r.privacyCategory != nil)
+        }
+    }
 }

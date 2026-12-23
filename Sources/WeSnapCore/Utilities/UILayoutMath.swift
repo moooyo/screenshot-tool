@@ -298,7 +298,14 @@ public struct RedactionPreviewSpec: Codable, Sendable {
     public let image: String
     public let regions: [RedactionPreviewRegion]
 
-    public static func load() -> (image: CGImage, spec: RedactionPreviewSpec)? {
+    public static func load(language: AppLanguage = WeSnapSettings.shared.appLanguage) -> (image: CGImage, spec: RedactionPreviewSpec)? {
+        if L10n.effectiveLanguageCode(for: language) == "en" {
+            return makeEnglishPreview()
+        }
+        return loadBundledChinesePreview()
+    }
+
+    private static func loadBundledChinesePreview() -> (image: CGImage, spec: RedactionPreviewSpec)? {
         let jsonURL = Bundle.main.url(forResource: "redaction-preview", withExtension: "json")
             ?? Bundle.module.url(forResource: "redaction-preview", withExtension: "json")
         let imgURL = Bundle.main.url(forResource: "redaction-preview@2x", withExtension: "png")
@@ -314,5 +321,178 @@ public struct RedactionPreviewSpec: Codable, Sendable {
             return nil
         }
         return (cg, spec)
+    }
+
+    /// Programmatically renders a crisp @2x English chat preview matching the Chinese handoff asset's
+    /// exact palette, typography, aspect ratio (1272 × 412 px / 636 × 206 pt), and sensitivity scores.
+    private static func makeEnglishPreview() -> (image: CGImage, spec: RedactionPreviewSpec)? {
+        let ptW: CGFloat = 636
+        let ptH: CGFloat = 206
+        let scale: CGFloat = 2
+        let pxW = Int(ptW * scale)
+        let pxH = Int(ptH * scale)
+
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: pxW,
+            height: pxH,
+            bitsPerComponent: 8,
+            bytesPerRow: pxW * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return loadBundledChinesePreview()
+        }
+
+        // Flip to top-left point coordinates (636 × 206 pt)
+        ctx.translateBy(x: 0, y: CGFloat(pxH))
+        ctx.scaleBy(x: scale, y: -scale)
+
+        func hexColor(_ hex: UInt32) -> NSColor {
+            NSColor(
+                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255.0,
+                green: CGFloat((hex >> 8) & 0xFF) / 255.0,
+                blue: CGFloat(hex & 0xFF) / 255.0,
+                alpha: 1.0
+            )
+        }
+
+        // Chat canvas background (#F3F5F6)
+        ctx.setFillColor(hexColor(0xF3F5F6).cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: ptW, height: ptH))
+
+        let nameFont = NSFont.systemFont(ofSize: 12, weight: .regular)
+        let bodyFont = NSFont.systemFont(ofSize: 14.5, weight: .regular)
+        let avatarFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        let nameColor = hexColor(0x5B6468)
+        let bodyColor = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.87)
+
+        func drawText(_ str: String, at origin: CGPoint, font: NSFont, color: NSColor) -> CGSize {
+            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+            let ns = str as NSString
+            let sz = ns.size(withAttributes: attrs)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+            ns.draw(at: origin, withAttributes: attrs)
+            NSGraphicsContext.restoreGraphicsState()
+            return sz
+        }
+
+        func drawAvatar(_ initial: String, rect: CGRect, bgHex: UInt32) {
+            ctx.setFillColor(hexColor(bgHex).cgColor)
+            ctx.fillEllipse(in: rect)
+            let attrs: [NSAttributedString.Key: Any] = [.font: avatarFont, .foregroundColor: NSColor.white]
+            let sz = (initial as NSString).size(withAttributes: attrs)
+            _ = drawText(
+                initial,
+                at: CGPoint(x: rect.midX - sz.width / 2, y: rect.midY - sz.height / 2),
+                font: avatarFont,
+                color: .white
+            )
+        }
+
+        func drawBubble(rect: CGRect, bgHex: UInt32) {
+            ctx.setFillColor(hexColor(bgHex).cgColor)
+            let path = CGPath(roundedRect: rect, cornerWidth: 14, cornerHeight: 14, transform: nil)
+            ctx.addPath(path)
+            ctx.fillPath()
+        }
+
+        func region(cat: String, score: Double, rect: CGRect, cornerRadius: Double) -> RedactionPreviewRegion {
+            RedactionPreviewRegion(
+                category: cat,
+                score: score,
+                x: Double(rect.minX / ptW),
+                y: Double(rect.minY / ptH),
+                width: Double(rect.width / ptW),
+                height: Double(rect.height / ptH),
+                cornerRadius: cornerRadius
+            )
+        }
+
+        var regions: [RedactionPreviewRegion] = []
+
+        // Message 1 (left)
+        let av1 = CGRect(x: 22, y: 12, width: 36, height: 36)
+        drawAvatar("A", rect: av1, bgHex: 0x2E7E8C)
+        regions.append(region(cat: "avatar", score: 0.93, rect: av1.insetBy(dx: -2, dy: -2), cornerRadius: 18))
+
+        let name1Pos = CGPoint(x: 70, y: 9)
+        let name1Sz = drawText("Alex Lin", at: name1Pos, font: nameFont, color: nameColor)
+        regions.append(region(
+            cat: "nickname",
+            score: 0.74,
+            rect: CGRect(x: name1Pos.x - 2, y: name1Pos.y - 1, width: name1Sz.width + 4, height: name1Sz.height + 2),
+            cornerRadius: 3.5
+        ))
+
+        let msg1Text = "Site photos are in the shared drive. Please check by Thursday."
+        let msg1Sz = (msg1Text as NSString).size(withAttributes: [.font: bodyFont])
+        drawBubble(rect: CGRect(x: 70, y: 27, width: msg1Sz.width + 24, height: 34), bgHex: 0xFFFFFF)
+        _ = drawText(msg1Text, at: CGPoint(x: 82, y: 35), font: bodyFont, color: bodyColor)
+
+        // Message 2 (left, 2-line bubble)
+        let av2 = CGRect(x: 22, y: 76, width: 36, height: 36)
+        drawAvatar("M", rect: av2, bgHex: 0xC2703D)
+        regions.append(region(cat: "avatar", score: 0.90, rect: av2.insetBy(dx: -2, dy: -2), cornerRadius: 18))
+
+        let name2Pos = CGPoint(x: 70, y: 73)
+        let name2Sz = drawText("Maya Gu", at: name2Pos, font: nameFont, color: nameColor)
+        regions.append(region(
+            cat: "nickname",
+            score: 0.63,
+            rect: CGRect(x: name2Pos.x - 2, y: name2Pos.y - 1, width: name2Sz.width + 4, height: name2Sz.height + 2),
+            cornerRadius: 3.5
+        ))
+
+        let msg2Line1 = "Raise the deck railing height to 1.2 m,"
+        let msg2Line2 = "the crew arrives tomorrow at 9 AM."
+        let m2s1 = (msg2Line1 as NSString).size(withAttributes: [.font: bodyFont])
+        let m2s2 = (msg2Line2 as NSString).size(withAttributes: [.font: bodyFont])
+        let bub2W = max(m2s1.width, m2s2.width) + 24
+        drawBubble(rect: CGRect(x: 70, y: 91, width: bub2W, height: 54), bgHex: 0xFFFFFF)
+        let m2p1 = CGPoint(x: 82, y: 98)
+        let m2p2 = CGPoint(x: 82, y: 119)
+        _ = drawText(msg2Line1, at: m2p1, font: bodyFont, color: bodyColor)
+        _ = drawText(msg2Line2, at: m2p2, font: bodyFont, color: bodyColor)
+
+        // Low-score body lines intentionally misclassified as nickname at aggressive thresholds (matching redaction-preview.json)
+        regions.append(region(
+            cat: "nickname",
+            score: 0.41,
+            rect: CGRect(x: m2p2.x - 2, y: m2p2.y - 1, width: m2s2.width + 4, height: m2s2.height + 2),
+            cornerRadius: 3.5
+        ))
+        regions.append(region(
+            cat: "nickname",
+            score: 0.33,
+            rect: CGRect(x: m2p1.x - 2, y: m2p1.y - 1, width: m2s1.width + 4, height: m2s1.height + 2),
+            cornerRadius: 3.5
+        ))
+
+        // Message 3 (right, self) — fits cleanly above bottom edge with breathing room
+        let av3 = CGRect(x: ptW - 22 - 36, y: 158, width: 36, height: 36)
+        drawAvatar("E", rect: av3, bgHex: 0x47515C)
+        regions.append(region(cat: "avatar", score: 0.88, rect: av3.insetBy(dx: -2, dy: -2), cornerRadius: 18))
+
+        let msg3Text = "Got it, I’ll send a revised draft this afternoon."
+        let m3s = (msg3Text as NSString).size(withAttributes: [.font: bodyFont])
+        let bub3W = m3s.width + 24
+        let bub3X = av3.minX - 12 - bub3W
+        drawBubble(rect: CGRect(x: bub3X, y: 159, width: bub3W, height: 34), bgHex: 0xCFE6EA)
+        let m3p = CGPoint(x: bub3X + 12, y: 167)
+        _ = drawText(msg3Text, at: m3p, font: bodyFont, color: bodyColor)
+        regions.append(region(
+            cat: "nickname",
+            score: 0.27,
+            rect: CGRect(x: m3p.x - 2, y: m3p.y - 1, width: m3s.width + 4, height: m3s.height + 2),
+            cornerRadius: 3.5
+        ))
+
+        guard let cg = ctx.makeImage() else {
+            return loadBundledChinesePreview()
+        }
+        return (cg, RedactionPreviewSpec(image: "generated-en", regions: regions))
     }
 }

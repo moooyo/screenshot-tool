@@ -564,7 +564,7 @@ private struct RecognitionPreferencesView: View {
     @Bindable var model: PreferencesModel
     @State private var expandedGroupIndex: Int?
     @State private var previewImage: NSImage?
-    private let previewAsset = RedactionPreviewSpec.load()
+    @State private var cachedPreviewAsset: (lang: String, image: CGImage, spec: RedactionPreviewSpec)?
 
     private var modelGroups: [(title: String, kinds: [WeSnapModelKind])] {
         [
@@ -715,13 +715,26 @@ private struct RecognitionPreferencesView: View {
         .id(model.appLanguage)
         .environment(\.locale, L10n.currentLocale)
         .onAppear { regeneratePreview() }
+        .onChange(of: model.appLanguage) { _, _ in regeneratePreview() }
         .onChange(of: model.privacyLevel) { _, _ in regeneratePreview() }
         .onChange(of: model.privacyCategories) { _, _ in regeneratePreview() }
         .onChange(of: model.redactionStyle) { _, _ in regeneratePreview() }
     }
 
     private func regeneratePreview() {
-        guard let (baseCG, spec) = previewAsset else { return }
+        let langCode = L10n.effectiveLanguageCode(for: model.appLanguage)
+        let baseCG: CGImage
+        let spec: RedactionPreviewSpec
+        if let cached = cachedPreviewAsset, cached.lang == langCode {
+            baseCG = cached.image
+            spec = cached.spec
+        } else if let loaded = RedactionPreviewSpec.load(language: model.appLanguage) {
+            cachedPreviewAsset = (langCode, loaded.image, loaded.spec)
+            baseCG = loaded.image
+            spec = loaded.spec
+        } else {
+            return
+        }
         let threshold = PrivacySensitivity.threshold(forLevel: model.privacyLevel)
         let w = CGFloat(baseCG.width)
         let h = CGFloat(baseCG.height)
