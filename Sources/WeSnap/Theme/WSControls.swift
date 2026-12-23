@@ -128,7 +128,7 @@ struct WSGlassGroup<Content: View>: View {
         }
         .padding(WSTheme.groupPadding)
         .frame(height: WSTheme.groupHeight)
-        .wsGlass(in: Capsule(), isDarkOverlay: isDarkOverlay)
+        .wsGlass(in: Capsule(), interactive: true, isDarkOverlay: isDarkOverlay)
     }
 }
 

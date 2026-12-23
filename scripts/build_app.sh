@@ -18,6 +18,16 @@ rm -rf "$OUT_APP"
 mkdir -p "$OUT_APP/Contents/MacOS" "$OUT_APP/Contents/Resources/Models"
 cp "$BIN_PATH" "$OUT_APP/Contents/MacOS/$APP_NAME"
 
+# SwiftPM stamps LC_BUILD_VERSION.sdk equal to minos (15.0), which forces macOS 26/27
+# into legacy macOS 15 compatibility mode and disables native Liquid Glass controls.
+# Preserve minos=15.0 while stamping the real compiled SDK version so macOS 26+ enables Liquid Glass.
+SDK_VERSION="$(xcrun --show-sdk-version 2>/dev/null || true)"
+if [[ -n "$SDK_VERSION" ]] && command -v vtool >/dev/null 2>&1; then
+  vtool -set-build-version macos 15.0 "$SDK_VERSION" -replace \
+    -output "$OUT_APP/Contents/MacOS/$APP_NAME" \
+    "$OUT_APP/Contents/MacOS/$APP_NAME"
+fi
+
 if [[ -d "$REPO_ROOT/Resources/Models" ]]; then
   cp -R "$REPO_ROOT/Resources/Models/"* "$OUT_APP/Contents/Resources/Models/" 2>/dev/null || true
 fi

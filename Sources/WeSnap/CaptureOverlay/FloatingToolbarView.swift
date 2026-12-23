@@ -678,7 +678,7 @@ struct CaptureHUDView: View {
         .padding(.leading, 4)
         .padding(.trailing, 12)
         .frame(height: WSTheme.stripHeight)
-        .wsGlass(in: Capsule(), isDarkOverlay: true)
+        .wsGlass(in: Capsule(), interactive: true, isDarkOverlay: true)
         .wsGlassID("propertyStrip", in: glassNamespace)
     }
 
@@ -745,7 +745,7 @@ struct CaptureHUDView: View {
                     }
                     .padding(.horizontal, 6)
                     .frame(height: WSTheme.groupHeight)
-                    .wsGlass(in: Capsule(), isDarkOverlay: true)
+                    .wsGlass(in: Capsule(), interactive: true, isDarkOverlay: true)
 
                     // Copy Text primary button
                     Button(action: onCopyRecognizedText) {
@@ -800,7 +800,7 @@ struct CaptureHUDView: View {
         .padding(.leading, 13)
         .padding(.trailing, 5)
         .frame(height: 36)
-        .wsGlass(in: Capsule(), isDarkOverlay: true)
+        .wsGlass(in: Capsule(), interactive: true, isDarkOverlay: true)
     }
 
     // MARK: - OCR Text Side Panel (width 330, cornerRadius 20)

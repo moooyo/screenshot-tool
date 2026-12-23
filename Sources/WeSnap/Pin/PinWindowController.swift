@@ -53,6 +53,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
 
     private static let hoverBarWidth: CGFloat = 268
     private static let hoverBarHeight: CGFloat = 42
+    private static let hoverBarShadowPad: CGFloat = 20
 
     init(image: CGImage, initialFrame: CGRect, hasTransparentWindowCorners: Bool = false) {
         self.baseImage = image
@@ -82,9 +83,10 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         cv.autoresizingMask = [.width, .height]
         self.contentView = cv
 
-        // Child window for floating hover bar (follows system appearance, positioned outside image below 12pt)
+        // Child window for floating hover bar (follows system appearance, padded for Liquid Glass shadow & tooltips)
+        let pad = Self.hoverBarShadowPad
         let barPanel = NSPanel(
-            contentRect: CGRect(x: 0, y: 0, width: Self.hoverBarWidth, height: Self.hoverBarHeight + 56),
+            contentRect: CGRect(x: 0, y: 0, width: Self.hoverBarWidth + pad * 2, height: Self.hoverBarHeight + 56 + pad),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -93,7 +95,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         barPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         barPanel.backgroundColor = .clear
         barPanel.isOpaque = false
-        barPanel.hasShadow = false
+        barPanel.hasShadow = true
         barPanel.alphaValue = 0
         self.hoverBarPanel = barPanel
 
@@ -148,17 +150,18 @@ final class PinWindowController: NSObject, NSWindowDelegate {
     private func positionHoverBar() {
         let f = panel.frame
         let sf = (panel.screen ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let w = Self.hoverBarWidth
-        // Extra 56pt above the 42pt bar so upward tooltips are never clipped by the child panel frame.
-        let h = Self.hoverBarHeight + 56
-        let x = min(max(f.midX - w / 2, sf.minX + 8), max(sf.minX + 8, sf.maxX - w - 8))
+        let pad = Self.hoverBarShadowPad
+        let w = Self.hoverBarWidth + pad * 2
+        // Extra 56pt above for upward tooltips + 20pt below/sides so Liquid Glass shadow never clips.
+        let h = Self.hoverBarHeight + 56 + pad
+        let x = min(max(f.midX - w / 2, sf.minX + 8 - pad), max(sf.minX + 8 - pad, sf.maxX - w - 8 + pad))
         let belowY = f.minY - 12 - Self.hoverBarHeight
         let barBottomY: CGFloat
         if belowY >= sf.minY + 6 {
-            barBottomY = belowY
+            barBottomY = belowY - pad
         } else {
             // Fallback inside image, 12pt from bottom edge (04-pins.md)
-            barBottomY = f.minY + 12
+            barBottomY = f.minY + 12 - pad
         }
         hoverBarPanel.setFrame(CGRect(x: x, y: barBottomY, width: w, height: h), display: true)
     }
@@ -956,6 +959,7 @@ private struct PinHoverBarView: View {
             .overlay {
                 WSHoverTracker(onHoverChanged: onHoverChanged)
             }
+            .padding(.bottom, 20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .environment(\.locale, L10n.currentLocale)

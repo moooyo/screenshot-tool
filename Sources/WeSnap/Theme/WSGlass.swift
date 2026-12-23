@@ -3,9 +3,10 @@ import SwiftUI
 
 /// Centralized glass material helpers (macOS 26+ Liquid Glass `.regular` with macOS 15 + Reduce Transparency fallbacks).
 enum WSGlassConfig {
-    /// Dark charcoal tint applied to dark-overlay Liquid Glass so white icons & active pills remain
-    /// crisp and high-contrast even when layered directly over pure white (#FFFFFF) windows on macOS 27.
-    static let darkOverlayTint: Color? = Color(red: 24 / 255.0, green: 27 / 255.0, blue: 31 / 255.0).opacity(0.72)
+    /// Subtle dark smoky tint applied to dark-overlay Liquid Glass (verified via macOS 27.3 VM bench):
+    /// preserves true Liquid Glass background refraction & specular rim over colorful desktops while
+    /// keeping white icons & active pills clearly legible over pure white (#FFFFFF) windows.
+    static let darkOverlayTint: Color? = Color.black.opacity(0.34)
 }
 
 extension View {
@@ -46,15 +47,19 @@ private struct WSGlassModifier<S: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26, *) {
             if isDarkOverlay, let tint = WSGlassConfig.darkOverlayTint {
-                content.glassEffect(
-                    interactive ? .regular.tint(tint).interactive() : .regular.tint(tint),
-                    in: shape
-                )
+                content
+                    .glassEffect(
+                        interactive ? .regular.tint(tint).interactive() : .regular.tint(tint),
+                        in: shape
+                    )
+                    .materialActiveAppearance(.active)
             } else {
-                content.glassEffect(
-                    interactive ? .regular.interactive() : .regular,
-                    in: shape
-                )
+                content
+                    .glassEffect(
+                        interactive ? .regular.interactive() : .regular,
+                        in: shape
+                    )
+                    .materialActiveAppearance(.active)
             }
         } else {
             if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
