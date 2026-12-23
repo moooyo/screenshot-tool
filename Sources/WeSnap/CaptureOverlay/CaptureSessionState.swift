@@ -74,14 +74,22 @@ final class CaptureSessionState {
     var selectedAnnotationID: UUID?
     var undoStack = AnnotationUndoStack()
 
+    private enum UndoActionKind {
+        case annotation
+        case autoPrivacy
+    }
+    private var undoTimeline: [UndoActionKind] = []
+    private var redoTimeline: [UndoActionKind] = []
+
     var annotations: [AnnotationItem] { undoStack.items }
-    var canUndo: Bool { undoStack.canUndo }
-    var canRedo: Bool { undoStack.canRedo }
+    var canUndo: Bool { !undoTimeline.isEmpty }
+    var canRedo: Bool { !redoTimeline.isEmpty }
     var nextCounter: Int { undoStack.nextCounter }
 
     // Auto Privacy (PrivacyDetectV8)
     var privacyActive: Bool = false
     var isRunningPrivacy: Bool = false
+    var hasRunAutoPrivacyForSelection: Bool = false
     var privacyStyle: RedactionStyle
     var privacyRegions: [PrivacyRegion] = []
     var privacyThreshold: Float
@@ -145,7 +153,7 @@ final class CaptureSessionState {
             if let id = selectedAnnotationID,
                let idx = annotations.firstIndex(where: { $0.id == id }),
                !annotations[idx].tool.isRedactionTool {
-                undoStack.commit { items in
+                commitAnnotationChange { items in
                     items[idx].color = newValue
                 }
                 refreshPreview()
@@ -180,7 +188,7 @@ final class CaptureSessionState {
                let idx = annotations.firstIndex(where: { $0.id == id }) {
                 let targetTool = annotations[idx].tool
                 let newPixelWidth = newValue.pointWidth(for: targetTool) * display.scaleFactor
-                undoStack.commit { items in
+                commitAnnotationChange { items in
                     items[idx].lineWidth = newPixelWidth
                 }
                 refreshPreview()
@@ -228,6 +236,7 @@ final class CaptureSessionState {
             activeTool = .none
         } else {
             activeTool = lastRedactionStyle.annotationTool
+            triggerAutoPrivacyIfNeeded()
         }
     }
 
@@ -337,9 +346,14 @@ final class CaptureSessionState {
 
     /// Re-runs auto privacy after selection resize/move finishes, preserving manually disabled regions by overlap.
     func rerunPrivacyAfterSelectionChangeIfNeeded() {
-        guard privacyActive, let raw = rawSelectionImage(), !isRunningPrivacy else { return }
+        if !privacyActive {
+            hasRunAutoPrivacyForSelection = false
+            privacyRegions.removeAll()
+            return
+        }
+        guard let raw = rawSelectionImage(), !isRunningPrivacy else { return }
         let previousDisabled = privacyRegions.filter { !$0.enabled }
-        runAutoPrivacyDetection(on: raw, previouslyDisabled: previousDisabled)
+        runAutoPrivacyDetection(on: raw, previouslyDisabled: previousDisabled, recordUndoStep: false)
     }
 
     // MARK: - Image Rendering
@@ -377,8 +391,17 @@ final class CaptureSessionState {
 
     // MARK: - Annotation Editing & Undo
 
+    private func commitAnnotationChange(_ mutation: (inout [AnnotationItem]) -> Void) {
+        let before = undoStack.items
+        undoStack.commit(mutation)
+        if undoStack.items != before {
+            undoTimeline.append(.annotation)
+            redoTimeline.removeAll()
+        }
+    }
+
     func addAnnotation(_ item: AnnotationItem) {
-        undoStack.commit { items in
+        commitAnnotationChange { items in
             items.append(item)
         }
         selectedAnnotationID = item.id
@@ -390,7 +413,7 @@ final class CaptureSessionState {
               let idx = annotations.firstIndex(where: { $0.id == id }) else {
             return false
         }
-        undoStack.commit { items in
+        commitAnnotationChange { items in
             items.remove(at: idx)
         }
         selectedAnnotationID = nil
@@ -412,22 +435,43 @@ final class CaptureSessionState {
     }
 
     func commitMove(fromSnapshot base: [AnnotationItem]) {
+        guard undoStack.items != base else { return }
         undoStack.commit(fromSnapshot: base)
+        undoTimeline.append(.annotation)
+        redoTimeline.removeAll()
         refreshPreview()
     }
 
     func undo() {
-        guard undoStack.undo() else { return }
-        if let id = selectedAnnotationID, !annotations.contains(where: { $0.id == id }) {
-            selectedAnnotationID = nil
+        guard let kind = undoTimeline.popLast() else { return }
+        switch kind {
+        case .annotation:
+            if undoStack.undo() {
+                redoTimeline.append(.annotation)
+                if let id = selectedAnnotationID, !annotations.contains(where: { $0.id == id }) {
+                    selectedAnnotationID = nil
+                }
+            }
+        case .autoPrivacy:
+            privacyActive = false
+            redoTimeline.append(.autoPrivacy)
         }
         refreshPreview()
     }
 
     func redo() {
-        guard undoStack.redo() else { return }
-        if let id = selectedAnnotationID, !annotations.contains(where: { $0.id == id }) {
-            selectedAnnotationID = nil
+        guard let kind = redoTimeline.popLast() else { return }
+        switch kind {
+        case .annotation:
+            if undoStack.redo() {
+                undoTimeline.append(.annotation)
+                if let id = selectedAnnotationID, !annotations.contains(where: { $0.id == id }) {
+                    selectedAnnotationID = nil
+                }
+            }
+        case .autoPrivacy:
+            privacyActive = true
+            undoTimeline.append(.autoPrivacy)
         }
         refreshPreview()
     }
@@ -443,32 +487,31 @@ final class CaptureSessionState {
         return nil
     }
 
-    // MARK: - Auto Privacy
+    // MARK: - Auto Privacy (triggered automatically when selecting the Redact tool)
 
-    func toggleAutoPrivacy() {
-        if privacyActive {
-            privacyActive = false
-            refreshPreview()
-            return
-        }
-        if !privacyRegions.isEmpty {
+    func triggerAutoPrivacyIfNeeded() {
+        guard !privacyActive, !isRunningPrivacy else { return }
+        let settings = WeSnapSettings.shared
+        let categories = settings.privacyCategories
+        guard !categories.isEmpty else { return }
+
+        if hasRunAutoPrivacyForSelection {
             if privacyRegions.contains(where: \.enabled) {
                 privacyActive = true
+                undoTimeline.append(.autoPrivacy)
+                redoTimeline.removeAll()
                 refreshPreview()
-            } else {
-                showTransientBanner(L10n.tr("capture.redact.none"))
             }
             return
         }
-        guard let raw = rawSelectionImage(), !isRunningPrivacy else { return }
-        // Always pick up the latest categories and threshold configured in Settings.
-        let settings = WeSnapSettings.shared
+
+        guard let raw = rawSelectionImage() else { return }
         privacyThreshold = Float(settings.privacyConfidenceThreshold)
-        defaultPrivacyCategories = settings.privacyCategories
-        runAutoPrivacyDetection(on: raw, previouslyDisabled: [])
+        defaultPrivacyCategories = categories
+        runAutoPrivacyDetection(on: raw, previouslyDisabled: [], recordUndoStep: true)
     }
 
-    private func runAutoPrivacyDetection(on raw: CGImage, previouslyDisabled: [PrivacyRegion]) {
+    private func runAutoPrivacyDetection(on raw: CGImage, previouslyDisabled: [PrivacyRegion], recordUndoStep: Bool) {
         isRunningPrivacy = true
         let threshold = privacyThreshold
         let defaultCats = defaultPrivacyCategories
@@ -498,12 +541,16 @@ final class CaptureSessionState {
                 }
                 await MainActor.run {
                     self.privacyRegions = regions
+                    self.hasRunAutoPrivacyForSelection = true
                     self.isRunningPrivacy = false
                     if regions.contains(where: \.enabled) {
                         self.privacyActive = true
+                        if recordUndoStep {
+                            self.undoTimeline.append(.autoPrivacy)
+                            self.redoTimeline.removeAll()
+                        }
                     } else {
                         self.privacyActive = false
-                        self.showTransientBanner(L10n.tr("capture.redact.none"))
                     }
                     self.refreshPreview()
                 }
@@ -615,7 +662,7 @@ final class CaptureSessionState {
         guard !chosen.isEmpty else { return }
         let tool = privacyStyle.annotationTool
         let strokeW = pixelWidth(for: tool)
-        undoStack.commit { items in
+        commitAnnotationChange { items in
             for line in chosen {
                 items.append(AnnotationItem(
                     tool: tool,

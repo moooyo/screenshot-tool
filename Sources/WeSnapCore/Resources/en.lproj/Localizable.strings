@@ -62,8 +62,6 @@
 "capture.mode.switch_to" = "Switch to %@";
 "capture.long.start" = "Start Scrolling Capture";
 "capture.color.copied" = "Copied %@";
-"capture.redact.auto" = "Auto-Detect";
-"capture.redact.none" = "Nothing to redact";
 "capture.redact.failed" = "Auto-Detect couldn’t finish";
 "toolbar.tooltip.undo" = "Undo";
 "toolbar.tooltip.redo" = "Redo";

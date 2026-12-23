@@ -498,6 +498,7 @@ struct CaptureHUDView: View {
                         title: L10n.tr("tool.redact"),
                         shortcut: "7",
                         isSelected: state.activeTool.isRedactionTool,
+                        isLoading: state.isRunningPrivacy,
                         tooltipState: toolbarTooltipState,
                         tooltipDirection: tipDirection
                     ) {
@@ -623,11 +624,9 @@ struct CaptureHUDView: View {
             }
             .padding(.leading, (tool.isShapeTool || tool.isRedactionTool) ? 0 : 4)
 
-            WSStripDivider()
+            if !tool.isRedactionTool {
+                WSStripDivider()
 
-            if tool.isRedactionTool {
-                autoPrivacyControls
-            } else {
                 // 8 ink swatches
                 HStack(spacing: 2) {
                     ForEach(RGBAColor.palette, id: \.self) { col in
@@ -650,38 +649,6 @@ struct CaptureHUDView: View {
         .frame(height: WSTheme.stripHeight)
         .wsGlass(in: Capsule(), isDarkOverlay: true)
         .wsGlassID("propertyStrip", in: glassNamespace)
-    }
-
-    @ViewBuilder
-    private var autoPrivacyControls: some View {
-        Button {
-            state.toggleAutoPrivacy()
-            onNeedsRedraw()
-        } label: {
-            HStack(spacing: 6) {
-                if state.isRunningPrivacy {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.72)
-                        .frame(width: 13, height: 13)
-                } else {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 11.5, weight: .semibold))
-                }
-                Text(L10n.tr("capture.redact.auto"))
-                    .font(.system(size: 12.5, weight: state.privacyActive ? .semibold : .medium))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 11)
-            .frame(height: 26)
-            .background(
-                state.privacyActive ? WSTheme.accentFill : WSTheme.controlFill,
-                in: Capsule()
-            )
-            .contentShape(Capsule())
-        }
-        .buttonStyle(WSScalePressButtonStyle())
-        .disabled(state.isRunningPrivacy)
     }
 
     // MARK: - Recognize Bar (02-capture.md)

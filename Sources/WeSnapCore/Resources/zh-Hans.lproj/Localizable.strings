@@ -62,8 +62,6 @@
 "capture.mode.switch_to" = "切换到%@";
 "capture.long.start" = "开始长截图";
 "capture.color.copied" = "已拷贝 %@";
-"capture.redact.auto" = "自动识别";
-"capture.redact.none" = "没有需要遮住的内容";
 "capture.redact.failed" = "自动识别没有完成";
 "toolbar.tooltip.undo" = "撤销";
 "toolbar.tooltip.redo" = "重做";
