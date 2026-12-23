@@ -624,7 +624,30 @@ struct CaptureHUDView: View {
             }
             .padding(.leading, (tool.isShapeTool || tool.isRedactionTool) ? 0 : 4)
 
-            if !tool.isRedactionTool {
+            if tool.isRedactionTool {
+                let nonEmptyCats = state.privacyActive
+                    ? PrivacyCategory.allCases.filter { cat in
+                        state.privacyRegions.contains(where: { $0.category == cat })
+                    }
+                    : []
+                if !nonEmptyCats.isEmpty {
+                    WSStripDivider()
+                    HStack(spacing: 4) {
+                        ForEach(nonEmptyCats, id: \.rawValue) { cat in
+                            let matching = state.privacyRegions.filter { $0.category == cat }
+                            let enabled = matching.contains(where: \.enabled)
+                            WSChipButton(
+                                title: cat.label,
+                                count: matching.count,
+                                isSelected: enabled
+                            ) {
+                                state.setPrivacyCategory(cat, enabled: !enabled)
+                                onNeedsRedraw()
+                            }
+                        }
+                    }
+                }
+            } else {
                 WSStripDivider()
 
                 // 8 ink swatches

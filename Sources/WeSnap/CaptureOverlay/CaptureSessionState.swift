@@ -496,10 +496,12 @@ final class CaptureSessionState {
         guard !categories.isEmpty else { return }
 
         if hasRunAutoPrivacyForSelection {
-            if privacyRegions.contains(where: \.enabled) {
+            if !privacyRegions.isEmpty {
                 privacyActive = true
-                undoTimeline.append(.autoPrivacy)
-                redoTimeline.removeAll()
+                if privacyRegions.contains(where: \.enabled) {
+                    undoTimeline.append(.autoPrivacy)
+                    redoTimeline.removeAll()
+                }
                 refreshPreview()
             }
             return
@@ -543,9 +545,9 @@ final class CaptureSessionState {
                     self.privacyRegions = regions
                     self.hasRunAutoPrivacyForSelection = true
                     self.isRunningPrivacy = false
-                    if regions.contains(where: \.enabled) {
+                    if !regions.isEmpty {
                         self.privacyActive = true
-                        if recordUndoStep {
+                        if recordUndoStep && regions.contains(where: \.enabled) {
                             self.undoTimeline.append(.autoPrivacy)
                             self.redoTimeline.removeAll()
                         }
@@ -575,6 +577,13 @@ final class CaptureSessionState {
             }
         }
         return false
+    }
+
+    func setPrivacyCategory(_ cat: PrivacyCategory, enabled: Bool) {
+        for idx in privacyRegions.indices where privacyRegions[idx].category == cat {
+            privacyRegions[idx].enabled = enabled
+        }
+        refreshPreview()
     }
 
     // MARK: - Combined Recognition (OCR + QBar in parallel)
