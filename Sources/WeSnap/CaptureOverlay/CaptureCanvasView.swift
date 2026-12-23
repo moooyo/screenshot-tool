@@ -729,15 +729,19 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             ocrMarqueeRect = nil
 
         case .drawingAnnotation(let startViewPt, let isPrivacyCandidate):
-            if isPrivacyCandidate,
-               hypot(pt.x - startViewPt.x, pt.y - startViewPt.y) < 3,
-               let sel = state.selectionRect {
+            let isClick = hypot(pt.x - startViewPt.x, pt.y - startViewPt.y) < 3
+            if isPrivacyCandidate, isClick, let sel = state.selectionRect {
                 let px = toSelectionPixelPoint(pt, selection: sel)
                 _ = state.togglePrivacyRegion(at: px)
             } else if let draft = activeDraftAnnotation {
                 let valid = draft.points.count >= 2 || draft.normalizedRect.width >= 3 || draft.normalizedRect.height >= 3
                 if valid {
                     state.addAnnotation(draft)
+                } else if isClick, let sel = state.selectionRect {
+                    let px = toSelectionPixelPoint(pt, selection: sel)
+                    if let hit = state.hitTestAnnotation(atSelectionPixelPoint: px) {
+                        state.selectedAnnotationID = hit.id
+                    }
                 }
             }
             activeDraftAnnotation = nil

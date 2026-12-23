@@ -404,7 +404,7 @@ final class CaptureSessionState {
         commitAnnotationChange { items in
             items.append(item)
         }
-        selectedAnnotationID = item.id
+        selectedAnnotationID = nil
         refreshPreview()
     }
 
