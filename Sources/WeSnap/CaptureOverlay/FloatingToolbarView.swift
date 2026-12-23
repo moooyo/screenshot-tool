@@ -237,16 +237,24 @@ struct CaptureHUDView: View {
                     }
                 }
 
-                // 6. Transient status pill centered above selection
-                if let banner = state.transientBanner, let sel = state.selectionRect {
-                    let pillY = max(safeTop + 10, sel.minY - 48)
+                // 6. Transient status pill centered above selection (or above bottom mode bar while selecting)
+                if let banner = state.transientBanner {
+                    let pillPos: CGPoint = state.selectionRect.map { sel in
+                        CGPoint(
+                            x: min(max(sel.midX, 120), screenSize.width - 120),
+                            y: max(safeTop + 10, sel.minY - 48) + 17
+                        )
+                    } ?? CGPoint(
+                        x: screenSize.width / 2,
+                        y: screenSize.height - max(34, safeBottom + 16) - WSTheme.groupHeight - 28
+                    )
                     Text(banner)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 15)
                         .frame(height: 34)
                         .wsGlass(in: Capsule(), isDarkOverlay: true)
-                        .position(x: min(max(sel.midX, 120), screenSize.width - 120), y: pillY + 17)
+                        .position(x: pillPos.x, y: pillPos.y)
                         .allowsHitTesting(false)
                         .transition(WSTheme.popTransition)
                 }

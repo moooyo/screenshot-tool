@@ -69,6 +69,9 @@ final class PreferencesModel {
     var redactionStyle: RedactionStyle {
         didSet { settings.redactionStyle = redactionStyle }
     }
+    var showMagnifier: Bool {
+        didSet { settings.showMagnifier = showMagnifier }
+    }
 
     var launchAtLogin: Bool
     var launchAtLoginError: String?
@@ -92,6 +95,7 @@ final class PreferencesModel {
         self.privacyLevel = PrivacySensitivity.level(forThreshold: settings.privacyConfidenceThreshold)
         self.privacyCategories = settings.privacyCategories
         self.redactionStyle = settings.redactionStyle
+        self.showMagnifier = settings.showMagnifier
         self.modelStatus = ModelRegistry.shared.availableModels()
         self.hasModelsDirectory = ModelRegistry.shared.resolveModelsDirectory() != nil
 
@@ -393,6 +397,8 @@ private struct GeneralPreferencesView: View {
                     }
                 }
                 .pickerStyle(.menu)
+
+                Toggle(L10n.tr("prefs.show_magnifier"), isOn: $model.showMagnifier)
             }
 
             Section(L10n.tr("prefs.section.saving")) {

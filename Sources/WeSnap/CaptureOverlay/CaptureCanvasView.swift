@@ -182,7 +182,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     func copyPointerColorHex() {
         guard state.stage == .selecting, let info = currentPointerColorHex() else { return }
         ImageUtils.copyTextToPasteboard(info.hex)
-        state.showCopiedColorFeedback(info.hex)
+        if WeSnapSettings.shared.showMagnifier {
+            state.showCopiedColorFeedback(info.hex)
+        } else {
+            state.showTransientBanner(L10n.tr("capture.color.copied", info.hex), duration: 0.9)
+        }
         needsDisplay = true
     }
 
@@ -866,9 +870,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             }
         }
 
-        // 2. Selecting-stage custom crosshair & circular magnifier loupe
+        // 2. Selecting-stage custom crosshair & optional circular magnifier loupe
         if isMouseInside && state.stage == .selecting {
-            if hasMovedMouse || isCreatingSelection {
+            if WeSnapSettings.shared.showMagnifier && (hasMovedMouse || isCreatingSelection) {
                 drawCircularMagnifier(at: mouseLocation, ctx: ctx)
             }
             drawCrosshair(at: mouseLocation, ctx: ctx)

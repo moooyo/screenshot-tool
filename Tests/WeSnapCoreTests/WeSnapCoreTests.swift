@@ -581,6 +581,10 @@ struct WeSnapCoreTests {
 
         settings.redactionStyle = .blur
         #expect(settings.redactionStyle == .blur)
+
+        #expect(!settings.showMagnifier)
+        settings.showMagnifier = true
+        #expect(settings.showMagnifier)
     }
 
     @Test("RedactionPreviewSpec loads localized Chinese and English previews with valid regions")

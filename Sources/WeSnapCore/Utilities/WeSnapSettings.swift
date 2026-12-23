@@ -30,6 +30,7 @@ public final class WeSnapSettings: @unchecked Sendable {
         static let privacyThreshold = "privacyConfidenceThreshold"
         static let privacyCategories = "weSnap.privacyCategories"
         static let redactionStyle = "weSnap.redactionStyle"
+        static let showMagnifier = "weSnap.showMagnifier"
         static let appLanguage = "weSnap.appLanguage"
         static let hasRequestedScreenRecordingPermission = "weSnap.hasRequestedScreenRecordingPermission"
         static let hasRequestedAccessibilityPermission = "weSnap.hasRequestedAccessibilityPermission"
@@ -146,6 +147,11 @@ public final class WeSnapSettings: @unchecked Sendable {
             return style
         }
         set { defaults.set(newValue.rawValue, forKey: Keys.redactionStyle) }
+    }
+
+    public var showMagnifier: Bool {
+        get { defaults.bool(forKey: Keys.showMagnifier) }
+        set { defaults.set(newValue, forKey: Keys.showMagnifier) }
     }
 
     public static var desktopDirectory: URL { fallbackDesktopDirectory }

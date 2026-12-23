@@ -167,6 +167,7 @@
 "prefs.tab.permissions" = "权限";
 "prefs.launch_at_login" = "登录时打开";
 "prefs.language" = "语言";
+"prefs.show_magnifier" = "截图时显示放大镜";
 "prefs.section.saving" = "存储";
 "prefs.saving.default_folder" = "位置";
 "prefs.saving.desktop" = "桌面";

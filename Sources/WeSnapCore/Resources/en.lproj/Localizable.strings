@@ -167,6 +167,7 @@
 "prefs.tab.permissions" = "Permissions";
 "prefs.launch_at_login" = "Open at Login";
 "prefs.language" = "Language";
+"prefs.show_magnifier" = "Show Magnifier While Capturing";
 "prefs.section.saving" = "Saving";
 "prefs.saving.default_folder" = "Location";
 "prefs.saving.desktop" = "Desktop";
