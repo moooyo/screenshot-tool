@@ -21,7 +21,7 @@
 /* Alerts & Permissions */
 "alert.capture_failed.title" = "截图失败";
 "alert.permission.title" = "需要屏幕录制权限";
-"alert.permission.message" = "WeSnap 需要“屏幕录制”权限才能截取屏幕内容。\n\n请前往“系统设置 → 隐私与安全性 → 录屏与系统录音”中启用 WeSnap，然后重新启动 WeSnap。\n\n如果重新编译后列表中已勾选，请取消勾选后再重新勾选。";
+"alert.permission.message" = "WeSnap 需要“屏幕录制”权限才能截取屏幕内容。\n\n请前往“系统设置 → 隐私与安全性 → 录屏与系统录音”中启用 WeSnap，然后重新启动 WeSnap。\n\n如果列表中已有旧版 WeSnap 记录，请先选中并点击“-”移除后再重新添加。";
 "alert.permission.open_settings" = "打开系统设置";
 "alert.permission.relaunch" = "重新启动 WeSnap";
 "alert.cancel" = "取消";
