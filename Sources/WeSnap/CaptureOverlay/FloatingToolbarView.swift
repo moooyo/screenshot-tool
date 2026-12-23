@@ -313,7 +313,7 @@ struct CaptureHUDView: View {
                     )
                 }
 
-                WSGlassGroup {
+                WSGlassGroup(isCircle: true) {
                     WSIconButton(
                         id: "mode.cancel",
                         systemImage: "xmark",
@@ -331,31 +331,17 @@ struct CaptureHUDView: View {
 
     private func modeSegmentButton(mode: CaptureMode, icon: String, title: String, otherTitle: String) -> some View {
         let active = (state.mode == mode)
-        return Button {
-            modeTooltipState.hideImmediately()
-            state.mode = mode
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .medium))
-                Text(title)
-                    .font(.system(size: 13, weight: active ? .semibold : .regular))
-            }
-            .foregroundStyle(.white)
-            .padding(.leading, 12)
-            .padding(.trailing, 16)
-            .frame(height: WSTheme.iconButtonSize)
-            .background(active ? WSTheme.controlFillActive : .clear, in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(WSScalePressButtonStyle())
-        .wsTooltip(
+        return WSModeSegmentButton(
             id: "mode.\(mode.rawValue)",
-            title: active ? title : L10n.tr("capture.mode.switch_to", title),
+            icon: icon,
+            title: title,
+            tooltipTitle: active ? title : L10n.tr("capture.mode.switch_to", title),
             shortcut: active ? nil : "⇥",
-            barState: modeTooltipState,
-            direction: .up
-        )
+            isActive: active,
+            tooltipState: modeTooltipState
+        ) {
+            state.mode = mode
+        }
     }
 
     // MARK: - Long Mode Start Button
@@ -363,7 +349,7 @@ struct CaptureHUDView: View {
     private var longStartButton: some View {
         WSGlassContainer {
             HStack(spacing: WSTheme.groupSpacing) {
-                WSGlassGroup {
+                WSGlassGroup(isCircle: true) {
                     WSIconButton(
                         id: "longstart.cancel",
                         systemImage: "xmark",
@@ -374,32 +360,13 @@ struct CaptureHUDView: View {
                     )
                 }
 
-                if #available(macOS 26, *) {
-                    Button(action: onStartLongScreenshot) {
-                        HStack(spacing: 7) {
-                            Image(systemName: "arrow.up.and.down.text.horizontal")
-                                .font(.system(size: 15, weight: .semibold))
-                            Text(L10n.tr("capture.long.start"))
-                                .font(.system(size: 13.5, weight: .semibold))
-                        }
-                        .frame(height: 22)
+                WSPrimaryGlassCapsuleButton(action: onStartLongScreenshot) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "arrow.up.and.down.text.horizontal")
+                            .font(.system(size: 14.5, weight: .semibold))
+                        Text(L10n.tr("capture.long.start"))
+                            .font(.system(size: 13.5, weight: .semibold))
                     }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.extraLarge)
-                    .tint(WSTheme.accentFill)
-                    .focusEffectDisabled()
-                } else {
-                    Button(action: onStartLongScreenshot) {
-                        HStack(spacing: 7) {
-                            Image(systemName: "arrow.up.and.down.text.horizontal")
-                                .font(.system(size: 15, weight: .semibold))
-                            Text(L10n.tr("capture.long.start"))
-                                .font(.system(size: 13.5, weight: .semibold))
-                        }
-                    }
-                    .buttonStyle(WSProminentCapsuleButtonStyle(height: WSTheme.groupHeight, horizontalPadding: 16))
-                    .focusEffectDisabled()
                 }
             }
         }
@@ -577,7 +544,7 @@ struct CaptureHUDView: View {
                 }
 
                 // Group 5: Cancel (42pt)
-                WSGlassGroup {
+                WSGlassGroup(isCircle: true) {
                     WSIconButton(
                         id: "tb.cancel",
                         systemImage: "xmark",
@@ -589,7 +556,7 @@ struct CaptureHUDView: View {
                     )
                 }
 
-                // Group 6: Done (40pt optically balanced circle)
+                // Group 6: Done (42pt)
                 WSDoneButton(
                     id: "tb.done",
                     title: L10n.tr("toolbar.tooltip.copy"),
@@ -614,6 +581,7 @@ struct CaptureHUDView: View {
                         get: { state.lastShapeSubtool },
                         set: { state.selectShapeSubtool($0); onNeedsRedraw() }
                     ),
+                    showTrack: false,
                     label: \.title
                 )
             } else if tool.isRedactionTool {
@@ -623,6 +591,7 @@ struct CaptureHUDView: View {
                         get: { state.privacyStyle },
                         set: { state.selectRedactionStyle($0); onNeedsRedraw() }
                     ),
+                    showTrack: false,
                     label: \.title
                 )
             }
@@ -643,7 +612,6 @@ struct CaptureHUDView: View {
                     }
                 }
             }
-            .padding(.leading, (tool.isShapeTool || tool.isRedactionTool) ? 0 : 4)
 
             if tool.isRedactionTool {
                 let nonEmptyCats = state.privacyActive
@@ -688,8 +656,8 @@ struct CaptureHUDView: View {
                 }
             }
         }
-        .padding(.leading, 4)
-        .padding(.trailing, 12)
+        .padding(.leading, (tool.isShapeTool || tool.isRedactionTool) ? 4 : 6)
+        .padding(.trailing, 6)
         .frame(height: WSTheme.stripHeight)
         .wsGlass(in: Capsule(), interactive: true, isDarkOverlay: true)
         .wsGlassID("propertyStrip", in: glassNamespace)
@@ -705,7 +673,7 @@ struct CaptureHUDView: View {
         return WSGlassContainer(spacing: WSTheme.groupSpacing) {
             HStack(spacing: WSTheme.groupSpacing) {
                 // Back button group
-                WSGlassGroup {
+                WSGlassGroup(isCircle: true) {
                     WSIconButton(
                         id: "rec.back",
                         systemImage: "chevron.left",
@@ -761,26 +729,12 @@ struct CaptureHUDView: View {
                     .wsGlass(in: Capsule(), interactive: true, isDarkOverlay: true)
 
                     // Copy Text primary button
-                    if #available(macOS 26, *) {
-                        Button(action: onCopyRecognizedText) {
-                            Text(L10n.tr("toolbar.ocr.copy_text"))
-                                .font(.system(size: 13, weight: .semibold))
-                                .frame(height: 22)
-                        }
-                        .buttonStyle(.glassProminent)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.extraLarge)
-                        .tint(WSTheme.accentFill)
-                        .focusEffectDisabled()
-                        .disabled(selectedLines == 0)
-                    } else {
-                        Button(action: onCopyRecognizedText) {
-                            Text(L10n.tr("toolbar.ocr.copy_text"))
-                                .font(.system(size: 13, weight: .semibold))
-                        }
-                        .buttonStyle(WSProminentCapsuleButtonStyle(height: WSTheme.groupHeight, horizontalPadding: 16))
-                        .focusEffectDisabled()
-                        .disabled(selectedLines == 0)
+                    WSPrimaryGlassCapsuleButton(
+                        isDisabled: selectedLines == 0,
+                        action: onCopyRecognizedText
+                    ) {
+                        Text(L10n.tr("toolbar.ocr.copy_text"))
+                            .font(.system(size: 13, weight: .semibold))
                     }
                 }
             }

@@ -72,8 +72,7 @@ struct WSIconButton: View {
     }
 }
 
-/// Prominent 40 × 40 translucent emerald Liquid Glass checkmark Done button
-/// (1pt optical inset relative to 42pt dark glass groups so its higher-contrast rim reads identically sized).
+/// Prominent 42 × 42 translucent emerald Liquid Glass checkmark Done button.
 struct WSDoneButton: View {
     let id: String
     let title: String
@@ -99,6 +98,7 @@ struct WSDoneButton: View {
                 barState: tooltipState,
                 direction: tooltipDirection,
                 edge: tooltipEdge,
+                verticalOffset: 33,
                 isHoveredBinding: $isHovered
             )
             .animation(WSTheme.hoverAnimation, value: isHovered)
@@ -114,8 +114,11 @@ struct WSDoneButton: View {
                 Image(systemName: "checkmark")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: WSTheme.doneButtonWidth, height: WSTheme.doneButtonWidth)
-                    .background(isHovered ? Color.white.opacity(0.14) : Color.clear, in: Circle())
+                    .frame(width: WSTheme.doneButtonWidth, height: WSTheme.groupHeight)
+                    .background(
+                        isHovered ? Color(red: 0.24, green: 0.88, blue: 0.48).opacity(0.20) : Color.clear,
+                        in: Circle()
+                    )
                     .contentShape(Circle())
             }
             .buttonStyle(WSScalePressButtonStyle())
@@ -130,25 +133,129 @@ struct WSDoneButton: View {
                 Image(systemName: "checkmark")
                     .font(.system(size: 15, weight: .semibold))
             }
-            .buttonStyle(WSProminentCapsuleButtonStyle(width: WSTheme.doneButtonWidth, height: WSTheme.doneButtonWidth))
+            .buttonStyle(WSProminentCapsuleButtonStyle(width: WSTheme.doneButtonWidth, height: WSTheme.groupHeight))
             .focusEffectDisabled()
         }
     }
 }
 
+/// Prominent translucent emerald Liquid Glass capsule button for dark overlays (e.g. Start Long Capture, Copy Text),
+/// matching `WSGlassGroup`'s 42pt height, glass physics, and hover/press responsiveness.
+struct WSPrimaryGlassCapsuleButton<Label: View>: View {
+    var isDisabled: Bool = false
+    var horizontalPadding: CGFloat = 16
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    @State private var isHovered = false
+
+    var body: some View {
+        if #available(macOS 26, *) {
+            Button(action: action) {
+                label()
+                    .foregroundStyle(isDisabled ? Color.white.opacity(0.45) : Color.white)
+                    .padding(.horizontal, horizontalPadding)
+                    .frame(height: WSTheme.groupHeight)
+                    .background(
+                        (isHovered && !isDisabled)
+                            ? Color(red: 0.24, green: 0.88, blue: 0.48).opacity(0.20)
+                            : Color.clear,
+                        in: Capsule()
+                    )
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(WSScalePressButtonStyle())
+            .glassEffect(.regular.tint(WSGlassConfig.doneOverlayTint).interactive(), in: Capsule())
+            .materialActiveAppearance(.active)
+            .focusEffectDisabled()
+            .disabled(isDisabled)
+            .opacity(isDisabled ? 0.55 : 1.0)
+            .overlay {
+                WSHoverTracker { isHovered = $0 }
+            }
+            .animation(WSTheme.hoverAnimation, value: isHovered)
+        } else {
+            Button(action: action) {
+                label()
+            }
+            .buttonStyle(WSProminentCapsuleButtonStyle(height: WSTheme.groupHeight, horizontalPadding: horizontalPadding))
+            .focusEffectDisabled()
+            .disabled(isDisabled)
+            .opacity(isDisabled ? 0.55 : 1.0)
+        }
+    }
+}
+
 /// Glass capsule group wrapping a row of buttons (height 42, padding 4, spacing 2).
+/// Pass `isCircle: true` for single-icon buttons (`[×]`, `<`) so the glass renders as an exact concentric 42 × 42 circle.
 struct WSGlassGroup<Content: View>: View {
     var spacing: CGFloat = WSTheme.groupItemSpacing
     var isDarkOverlay: Bool = true
+    var isCircle: Bool = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        HStack(spacing: spacing) {
+        if isCircle {
             content()
+                .padding(WSTheme.groupPadding)
+                .frame(width: WSTheme.groupHeight, height: WSTheme.groupHeight)
+                .wsGlass(in: Circle(), interactive: true, isDarkOverlay: isDarkOverlay)
+        } else {
+            HStack(spacing: spacing) {
+                content()
+            }
+            .padding(WSTheme.groupPadding)
+            .frame(height: WSTheme.groupHeight)
+            .wsGlass(in: Capsule(), interactive: true, isDarkOverlay: isDarkOverlay)
         }
-        .padding(WSTheme.groupPadding)
-        .frame(height: WSTheme.groupHeight)
-        .wsGlass(in: Capsule(), interactive: true, isDarkOverlay: isDarkOverlay)
+    }
+}
+
+/// Interactive icon+title segment button inside a floating glass mode bar.
+struct WSModeSegmentButton: View {
+    let id: String
+    let icon: String
+    let title: String
+    let tooltipTitle: String
+    var shortcut: String? = nil
+    let isActive: Bool
+    var tooltipState: WSTooltipBarState
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            tooltipState.hideImmediately()
+            action()
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .medium))
+                Text(title)
+                    .font(.system(size: 13, weight: isActive ? .semibold : .regular))
+            }
+            .foregroundStyle(.white)
+            .padding(.leading, 12)
+            .padding(.trailing, 16)
+            .frame(height: WSTheme.iconButtonSize)
+            .background(
+                isActive ? WSTheme.controlFillActive : (isHovered ? WSTheme.controlFill : .clear),
+                in: Capsule()
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(WSScalePressButtonStyle())
+        .wsTooltip(
+            id: id,
+            title: tooltipTitle,
+            shortcut: shortcut,
+            barState: tooltipState,
+            direction: .up,
+            isHoveredBinding: $isHovered
+        )
+        .animation(WSTheme.hoverAnimation, value: isHovered)
+        .animation(WSTheme.hoverAnimation, value: isActive)
     }
 }
 
@@ -156,35 +263,49 @@ struct WSGlassGroup<Content: View>: View {
 struct WSSegmentedControl<Option: Identifiable & Hashable>: View {
     let options: [Option]
     @Binding var selection: Option
+    var showTrack: Bool = true
     let label: (Option) -> String
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hoveredOption: Option?
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: showTrack ? 0 : 2) {
             ForEach(options) { opt in
                 let active = (selection == opt)
+                let hovered = (hoveredOption == opt)
                 Button {
                     selection = opt
                 } label: {
                     Text(label(opt))
                         .font(.system(size: 12.5, weight: active ? .semibold : .regular))
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(active ? Color.primary : Color.primary.opacity(hovered ? 0.96 : 0.84))
                         .padding(.horizontal, 12)
-                        .frame(height: WSTheme.segmentInnerHeight)
-                        .background(segmentBackground(active: active))
+                        .frame(height: showTrack ? WSTheme.segmentInnerHeight : WSTheme.segmentOuterHeight)
+                        .background(segmentBackground(active: active, hovered: hovered))
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .overlay {
+                    WSHoverTracker { isOver in
+                        if isOver {
+                            hoveredOption = opt
+                        } else if hoveredOption == opt {
+                            hoveredOption = nil
+                        }
+                    }
+                }
             }
         }
-        .padding(2)
+        .padding(showTrack ? 2 : 0)
         .frame(height: WSTheme.segmentOuterHeight)
-        .background(WSTheme.controlFill, in: Capsule())
+        .background(showTrack ? WSTheme.controlFill : Color.clear, in: Capsule())
+        .animation(WSTheme.hoverAnimation, value: selection)
+        .animation(WSTheme.hoverAnimation, value: hoveredOption)
     }
 
     @ViewBuilder
-    private func segmentBackground(active: Bool) -> some View {
+    private func segmentBackground(active: Bool, hovered: Bool) -> some View {
         if active {
             if colorScheme == .light {
                 Capsule()
@@ -194,6 +315,9 @@ struct WSSegmentedControl<Option: Identifiable & Hashable>: View {
                 Capsule()
                     .fill(WSTheme.controlFillActive)
             }
+        } else if hovered {
+            Capsule()
+                .fill(WSTheme.controlFill)
         }
     }
 }
@@ -206,6 +330,8 @@ struct WSChipButton: View {
     var isSelected: Bool
     let action: () -> Void
 
+    @State private var isHovered = false
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
@@ -214,20 +340,32 @@ struct WSChipButton: View {
                         .font(.system(size: 10, weight: .bold))
                 }
                 Text(title)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                 if let count {
                     Text("\(count)")
                         .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .opacity(0.8)
+                        .opacity(0.84)
                 }
             }
-            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+            .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(isHovered ? 0.98 : 0.88))
             .padding(.horizontal, 10)
             .frame(height: 26)
-            .background(isSelected ? WSTheme.controlFillActive : WSTheme.controlFill, in: Capsule())
+            .background(chipBackground, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(WSScalePressButtonStyle())
+        .overlay {
+            WSHoverTracker { isHovered = $0 }
+        }
+        .animation(WSTheme.hoverAnimation, value: isHovered)
+        .animation(WSTheme.hoverAnimation, value: isSelected)
+    }
+
+    private var chipBackground: Color {
+        if isSelected {
+            return isHovered ? Color.white.opacity(0.28) : WSTheme.controlFillActive
+        }
+        return isHovered ? Color.white.opacity(0.18) : Color.white.opacity(0.11)
     }
 }
 
@@ -275,6 +413,8 @@ struct WSColorSwatchButton: View {
     var tooltipDirection: WSTooltipDirection = .down
     let action: () -> Void
 
+    @State private var isHovered = false
+
     var body: some View {
         Button {
             tooltipState.hideImmediately()
@@ -295,9 +435,10 @@ struct WSColorSwatchButton: View {
                     .overlay {
                         if !isSelected {
                             Circle()
-                                .stroke(Color.white.opacity(0.34), lineWidth: 1)
+                                .stroke(Color.white.opacity(isHovered ? 0.65 : 0.34), lineWidth: 1)
                         }
                     }
+                    .scaleEffect((!isSelected && isHovered) ? 1.12 : 1.0)
             }
             .frame(width: WSTheme.swatchButtonSize, height: WSTheme.swatchButtonSize)
             .contentShape(Circle())
@@ -307,8 +448,10 @@ struct WSColorSwatchButton: View {
             id: id,
             title: color.localizedName,
             barState: tooltipState,
-            direction: tooltipDirection
+            direction: tooltipDirection,
+            isHoveredBinding: $isHovered
         )
+        .animation(WSTheme.hoverAnimation, value: isHovered)
     }
 }
 
@@ -329,6 +472,7 @@ struct WSPillButton: View {
                 .padding(.horizontal, 13)
                 .frame(height: WSTheme.pillButtonHeight)
                 .background(backgroundFill, in: Capsule())
+                .brightness((isPrimary && isHovered && !isDisabled) ? 0.08 : 0)
                 .contentShape(Capsule())
         }
         .buttonStyle(WSScalePressButtonStyle())
@@ -336,6 +480,7 @@ struct WSPillButton: View {
         .overlay {
             WSHoverTracker { isHovered = $0 }
         }
+        .animation(WSTheme.hoverAnimation, value: isHovered)
     }
 
     private var backgroundFill: Color {

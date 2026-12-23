@@ -942,7 +942,7 @@ private struct PinHoverBarView: View {
                         )
                     }
 
-                    WSGlassGroup(isDarkOverlay: false) {
+                    WSGlassGroup(isDarkOverlay: false, isCircle: true) {
                         WSIconButton(
                             id: "pin.close",
                             systemImage: "xmark",

@@ -764,6 +764,7 @@ private struct LongControlBarView: View {
     let onOpenAccessibilitySettings: () -> Void
 
     @State private var tooltipState = WSTooltipBarState()
+    @State private var isAutoScrollHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -793,7 +794,12 @@ private struct LongControlBarView: View {
                             .padding(.leading, 11)
                             .padding(.trailing, 16)
                             .frame(height: WSTheme.iconButtonSize)
-                            .background(state.autoScrollEnabled ? WSTheme.controlFillActive : .clear, in: Capsule())
+                            .background(
+                                state.autoScrollEnabled
+                                    ? WSTheme.controlFillActive
+                                    : (isAutoScrollHovered ? WSTheme.controlFill : .clear),
+                                in: Capsule()
+                            )
                             .contentShape(Capsule())
                         }
                         .buttonStyle(WSScalePressButtonStyle())
@@ -803,8 +809,10 @@ private struct LongControlBarView: View {
                             shortcut: "Space",
                             barState: tooltipState,
                             direction: .up,
-                            edge: .leading
+                            edge: .leading,
+                            isHoveredBinding: $isAutoScrollHovered
                         )
+                        .animation(WSTheme.hoverAnimation, value: isAutoScrollHovered)
                     }
 
                     Spacer(minLength: 8)
@@ -851,7 +859,7 @@ private struct LongControlBarView: View {
                     }
 
                     // Cancel
-                    WSGlassGroup {
+                    WSGlassGroup(isCircle: true) {
                         WSIconButton(
                             id: "long.cancel",
                             systemImage: "xmark",

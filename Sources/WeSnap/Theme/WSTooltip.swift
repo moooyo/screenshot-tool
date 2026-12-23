@@ -145,22 +145,22 @@ struct WSTooltipBubble: View {
         }
         .fixedSize()
         .padding(.vertical, 5)
-        .padding(.horizontal, 9)
+        .padding(.horizontal, 10)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color(red: 28 / 255.0, green: 30 / 255.0, blue: 33 / 255.0).opacity(0.94))
+            Capsule()
+                .fill(Color(red: 24 / 255.0, green: 26 / 255.0, blue: 30 / 255.0).opacity(0.88))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(Color.white.opacity(0.18), lineWidth: 0.5)
+            Capsule()
+                .stroke(Color.white.opacity(0.20), lineWidth: 0.5)
         )
-        .shadow(color: .black.opacity(0.25), radius: 6, y: 4)
+        .shadow(color: .black.opacity(0.22), radius: 5, y: 3)
         .allowsHitTesting(false)
     }
 }
 
 extension View {
-    /// Attaches a custom floating tooltip positioned 11pt outside the view.
+    /// Attaches a custom floating tooltip positioned outside the view.
     func wsTooltip(
         id: String,
         title: String,
@@ -168,6 +168,7 @@ extension View {
         barState: WSTooltipBarState,
         direction: WSTooltipDirection = .up,
         edge: WSTooltipEdge = .center,
+        verticalOffset: CGFloat = 37,
         isHoveredBinding: Binding<Bool>? = nil
     ) -> some View {
         modifier(
@@ -178,6 +179,7 @@ extension View {
                 barState: barState,
                 direction: direction,
                 edge: edge,
+                verticalOffset: verticalOffset,
                 isHoveredBinding: isHoveredBinding
             )
         )
@@ -191,6 +193,7 @@ private struct WSTooltipModifier: ViewModifier {
     var barState: WSTooltipBarState
     let direction: WSTooltipDirection
     let edge: WSTooltipEdge
+    let verticalOffset: CGFloat
     let isHoveredBinding: Binding<Bool>?
 
     private var horizontalAlignment: HorizontalAlignment {
@@ -230,7 +233,7 @@ private struct WSTooltipModifier: ViewModifier {
                 if visible {
                     WSTooltipBubble(title: title, shortcut: shortcut)
                         .fixedSize()
-                        .offset(y: direction == .up ? -37 : 37)
+                        .offset(y: direction == .up ? -verticalOffset : verticalOffset)
                         .transition(.opacity)
                         .allowsHitTesting(false)
                         .zIndex(50)

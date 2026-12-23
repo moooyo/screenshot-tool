@@ -621,7 +621,7 @@ struct HistoryWindowView: View {
             ZStack {
                 Color.clear
                     .frame(width: 32, height: 32)
-                    .wsGlass(in: Circle(), isDarkOverlay: true)
+                    .wsGlass(in: Circle(), interactive: true, isDarkOverlay: true)
                 Image(systemName: icon)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Color.white)
