@@ -306,7 +306,7 @@ final class CaptureCanvasView: NSView, NSTextViewDelegate {
         editor.textView.onCancel = { [weak self] in
             self?.cancelPendingTextIfNeeded()
         }
-        editor.textView.onNewlineInserted = { [weak self] in
+        editor.textView.onContentChanged = { [weak self] in
             self?.layoutActiveTextEditor()
         }
 
@@ -1333,7 +1333,22 @@ final class CaptureCanvasView: NSView, NSTextViewDelegate {
 private final class InlineKeyHandlingTextView: NSTextView {
     var onCommit: (() -> Void)?
     var onCancel: (() -> Void)?
-    var onNewlineInserted: (() -> Void)?
+    var onContentChanged: (() -> Void)?
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        onContentChanged?()
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        onContentChanged?()
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        onContentChanged?()
+    }
 
     override func keyDown(with event: NSEvent) {
         // Never intercept while an IME (e.g. Chinese Pinyin) is composing marked text.
@@ -1345,7 +1360,7 @@ private final class InlineKeyHandlingTextView: NSTextView {
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if flags.contains(.shift) || flags.contains(.option) {
                 insertNewlineIgnoringFieldEditor(nil)
-                onNewlineInserted?()
+                onContentChanged?()
             } else {
                 onCommit?()
             }
@@ -1451,6 +1466,10 @@ private final class InlineTextEditorView: NSView {
         let attrs = AnnotationRenderer.textAttributes(fontSize: fontSizePt, color: color, scaleFactor: 1.0)
         textView.typingAttributes = attrs
         textView.insertionPointColor = color.nsColor
+        var markedAttrs = attrs
+        markedAttrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+        markedAttrs[.underlineColor] = color.nsColor.withAlphaComponent(0.75)
+        textView.markedTextAttributes = markedAttrs
 
         if let storage = textView.textStorage, storage.length > 0, !textView.hasMarkedText() {
             storage.setAttributes(attrs, range: NSRange(location: 0, length: storage.length))
