@@ -622,6 +622,10 @@ struct HistoryWindowView: View {
                 Color.clear
                     .frame(width: 32, height: 32)
                     .wsGlass(in: Circle(), interactive: true, isDarkOverlay: true)
+                    .overlay(
+                        Circle()
+                            .stroke(Color.white.opacity(0.22), lineWidth: 0.5)
+                    )
                 Image(systemName: icon)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Color.white)

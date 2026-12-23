@@ -86,6 +86,7 @@ final class LongScreenshotController {
     private var captureTask: Task<Void, Never>?
     private var bannerDismissTask: Task<Void, Never>?
     private var keyMonitor: Any?
+    private var globalKeyMonitor: Any?
     private var consecutiveIdleAutoScrollTicks = 0
     private var undoBaselineGray: [UInt8]?
     private let baselineProbeSize = 64
@@ -569,6 +570,22 @@ final class LongScreenshotController {
             }
             return event
         }
+        globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                guard flags.isEmpty else { return }
+                if event.keyCode == 53 { // Esc
+                    if self.state.showAccessibilityPopover {
+                        self.dismissAccessibilityPopover()
+                    } else {
+                        self.stopAndClose()
+                    }
+                } else if event.keyCode == 36 || event.keyCode == 76 { // Return
+                    self.finishCopy()
+                }
+            }
+        }
     }
 
     private func finishCopy() {
@@ -626,6 +643,10 @@ final class LongScreenshotController {
         if let m = keyMonitor {
             NSEvent.removeMonitor(m)
             keyMonitor = nil
+        }
+        if let gm = globalKeyMonitor {
+            NSEvent.removeMonitor(gm)
+            globalKeyMonitor = nil
         }
         scrimPanel.orderOut(nil)
         controlPanel.orderOut(nil)
@@ -885,6 +906,7 @@ private struct LongControlBarView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .animation(WSTheme.springAnimation, value: state.showAccessibilityPopover)
         .environment(\.colorScheme, .dark)
+        .environment(\.controlActiveState, .active)
         .environment(\.locale, L10n.currentLocale)
     }
 
@@ -921,23 +943,57 @@ private struct LongPreviewPanelView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Size badge (height 26, aligned with thumbnail left edge)
+            // Size badge (height 26, centered above thumbnail)
             Text(state.formattedDimensions)
                 .font(.system(size: 12, weight: .semibold).monospacedDigit())
                 .foregroundStyle(.white)
                 .padding(.horizontal, 11)
                 .frame(height: 26)
                 .wsGlass(in: Capsule(), isDarkOverlay: true)
-                .padding(.leading, 16)
+                .frame(width: thumbWidth + 20, alignment: .center)
+                .padding(.horizontal, 16)
 
             // Scrollable thumbnail + live viewport box or interactive trim handles
             ScrollViewReader { proxy in
+                let totalW = max(1, CGFloat(state.totalWidthPx))
+                let totalH = max(1, CGFloat(state.totalHeightPx))
+                let naturalH = max(60, thumbWidth * (totalH / totalW))
+                let fitInTrim = state.isTrimming && (totalH / totalW <= 5.0)
+                let effectiveH = fitInTrim ? min(naturalH, max(120, maxThumbHeight - 24)) : naturalH
+                let overflowsTop = !state.isTrimming && effectiveH > maxThumbHeight
+
                 ScrollView(.vertical, showsIndicators: false) {
-                    previewContent
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+                    VStack(spacing: 0) {
+                        previewContent(displayH: effectiveH)
+                        Color.clear
+                            .frame(height: 1)
+                            .id("previewBottom")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
                 }
-                .frame(maxHeight: maxThumbHeight + 16)
+                .frame(maxHeight: maxThumbHeight + 28)
+                .mask(
+                    LinearGradient(
+                        stops: overflowsTop
+                            ? [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .black, location: 0.06),
+                                .init(color: .black, location: 1.0),
+                            ]
+                            : [
+                                .init(color: .black, location: 0.0),
+                                .init(color: .black, location: 1.0),
+                            ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .onChange(of: state.totalHeightPx) { _, _ in
+                    if !state.isTrimming {
+                        proxy.scrollTo("previewBottom", anchor: .bottom)
+                    }
+                }
                 .onChange(of: state.frameCount) { _, _ in
                     if !state.isTrimming {
                         proxy.scrollTo("previewBottom", anchor: .bottom)
@@ -949,15 +1005,14 @@ private struct LongPreviewPanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .environment(\.colorScheme, .dark)
+        .environment(\.controlActiveState, .active)
         .environment(\.locale, L10n.currentLocale)
     }
 
-    private var previewContent: some View {
-        let totalW = max(1, CGFloat(state.totalWidthPx))
+    private func previewContent(displayH: CGFloat) -> some View {
         let totalH = max(1, CGFloat(state.totalHeightPx))
-        let displayH = max(60, thumbWidth * (totalH / totalW))
         let pxPerPt = totalH / displayH
-        let viewportH = min(displayH, thumbWidth * (CGFloat(state.viewportHeightPx) / totalW))
+        let viewportH = min(displayH, CGFloat(state.viewportHeightPx) / pxPerPt)
         let cutTopPt = CGFloat(state.trimTopPx) / pxPerPt
         let cutBottomPt = CGFloat(state.trimBottomPx) / pxPerPt
         let minRemainingPx = min(Double(state.totalHeightPx), Double(200 * scaleFactor))
@@ -1039,11 +1094,6 @@ private struct LongPreviewPanelView: View {
                             .onEnded { _ in dragStartTrimPx = nil }
                     )
             }
-
-            Color.clear
-                .frame(height: 1)
-                .offset(y: displayH)
-                .id("previewBottom")
         }
         .frame(width: thumbWidth + 20, height: displayH)
     }

@@ -321,10 +321,15 @@ private final class PreferencesTabViewController: NSTabViewController {
     }
 
     private func makeHostingController<V: View>(_ root: V) -> NSHostingController<AnyView> {
+        let adaptiveAccent = Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor(srgbRed: 0x24 / 255.0, green: 0xB8 / 255.0, blue: 0x5C / 255.0, alpha: 1)
+                : NSColor(srgbRed: 0x0E / 255.0, green: 0x8F / 255.0, blue: 0x4C / 255.0, alpha: 1)
+        })
         let hc = NSHostingController(rootView: AnyView(
             root
                 .frame(width: 600)
-                .tint(WSTheme.accentFill)
+                .tint(adaptiveAccent)
         ))
         hc.sizingOptions = .preferredContentSize
         return hc
@@ -497,15 +502,16 @@ private struct ShortcutsPreferencesView: View {
                     model.updateLongScreenshotHotKey(hk)
                 }
             } header: {
-                Text(L10n.tr("prefs.section.shortcuts"))
-            } footer: {
                 HStack {
+                    Text(L10n.tr("prefs.section.shortcuts"))
                     Spacer()
                     Button(L10n.tr("prefs.shortcut.reset")) {
                         model.resetHotKeys()
                     }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(WSTheme.accentText)
                 }
-                .padding(.top, 4)
             }
 
             Section(L10n.tr("prefs.section.in_capture")) {

@@ -10,6 +10,7 @@ struct WSIconButton: View {
     var isSelected: Bool = false
     var isDisabled: Bool = false
     var isLoading: Bool = false
+    var accentWhenSelected: Bool = false
     var size: CGFloat = WSTheme.iconButtonSize
     var iconSize: CGFloat = 16
     var tooltipState: WSTooltipBarState
@@ -37,7 +38,11 @@ struct WSIconButton: View {
                         .environment(\.locale, Locale(identifier: "en"))
                 }
             }
-            .foregroundStyle(isDisabled ? Color.primary.opacity(0.34) : Color.primary)
+            .foregroundStyle(
+                isDisabled
+                    ? Color.primary.opacity(0.34)
+                    : ((isSelected && accentWhenSelected) ? WSTheme.accentText : Color.primary)
+            )
             .frame(width: size, height: size)
             .background(fillColor, in: Circle())
             .contentShape(Circle())
@@ -322,7 +327,7 @@ struct WSSegmentedControl<Option: Identifiable & Hashable>: View {
     }
 }
 
-/// Toggle chip button inside property strips (height 26, hPad 10, cornerRadius 13, font 12.5).
+/// Toggle chip button inside property strips (dark overlay) and Settings forms (adaptive light/dark).
 struct WSChipButton: View {
     let title: String
     var count: Int? = nil
@@ -330,6 +335,7 @@ struct WSChipButton: View {
     var isSelected: Bool
     let action: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 
     var body: some View {
@@ -338,6 +344,7 @@ struct WSChipButton: View {
                 if showCheckmark && isSelected {
                     Image(systemName: "checkmark")
                         .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(WSTheme.accentText)
                 }
                 Text(title)
                     .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
@@ -347,10 +354,16 @@ struct WSChipButton: View {
                         .opacity(0.84)
                 }
             }
-            .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(isHovered ? 0.98 : 0.88))
+            .foregroundStyle(chipForeground)
             .padding(.horizontal, 10)
             .frame(height: 26)
             .background(chipBackground, in: Capsule())
+            .overlay {
+                if showCheckmark {
+                    Capsule()
+                        .stroke(chipBorder, lineWidth: 0.75)
+                }
+            }
             .contentShape(Capsule())
         }
         .buttonStyle(WSScalePressButtonStyle())
@@ -361,11 +374,33 @@ struct WSChipButton: View {
         .animation(WSTheme.hoverAnimation, value: isSelected)
     }
 
+    private var chipForeground: Color {
+        if showCheckmark {
+            if isSelected { return Color.primary }
+            return isHovered ? Color.primary : Color.secondary
+        }
+        return isSelected ? Color.primary : Color.primary.opacity(isHovered ? 0.98 : 0.88)
+    }
+
     private var chipBackground: Color {
+        if showCheckmark {
+            if isSelected {
+                let base = colorScheme == .dark ? 0.28 : 0.14
+                return WSTheme.accentFill.opacity(isHovered ? base + 0.08 : base)
+            }
+            return isHovered ? WSTheme.controlFillActive : WSTheme.controlFill
+        }
         if isSelected {
             return isHovered ? Color.white.opacity(0.28) : WSTheme.controlFillActive
         }
         return isHovered ? Color.white.opacity(0.18) : Color.white.opacity(0.11)
+    }
+
+    private var chipBorder: Color {
+        if isSelected {
+            return WSTheme.accentFill.opacity(colorScheme == .dark ? 0.65 : 0.45)
+        }
+        return Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.14)
     }
 }
 

@@ -212,7 +212,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func hideHoverBarImmediately() {
+    fileprivate func hideHoverBarImmediately() {
         hideHoverTask?.cancel()
         barModel.isVisible = false
         hoverBarPanel.alphaValue = 0
@@ -816,7 +816,8 @@ private final class PinCanvasView: NSView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        owner?.buildContextMenu()
+        owner?.hideHoverBarImmediately()
+        return owner?.buildContextMenu()
     }
 }
 
@@ -880,14 +881,16 @@ private struct PinHoverBarView: View {
     let onClose: () -> Void
     let onHoverChanged: (Bool) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var tooltipState = WSTooltipBarState()
 
     var body: some View {
+        let darkGlass = (colorScheme == .dark)
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             WSGlassContainer(spacing: WSTheme.groupSpacing) {
                 HStack(spacing: WSTheme.groupSpacing) {
-                    WSGlassGroup(isDarkOverlay: false) {
+                    WSGlassGroup(isDarkOverlay: darkGlass) {
                         WSIconButton(
                             id: "pin.privacy",
                             systemImage: "checkerboard.rectangle",
@@ -895,6 +898,7 @@ private struct PinHoverBarView: View {
                             shortcut: "M",
                             isSelected: model.privacyApplied,
                             isLoading: model.isRunningPrivacy,
+                            accentWhenSelected: true,
                             tooltipState: tooltipState,
                             tooltipEdge: .leading,
                             showTooltipOnFocus: false,
@@ -907,13 +911,14 @@ private struct PinHoverBarView: View {
                             shortcut: "O",
                             isSelected: model.recognitionActive,
                             isLoading: model.isRunningRecognition,
+                            accentWhenSelected: true,
                             tooltipState: tooltipState,
                             showTooltipOnFocus: false,
                             action: onRecognize
                         )
                     }
 
-                    WSGlassGroup(isDarkOverlay: false) {
+                    WSGlassGroup(isDarkOverlay: darkGlass) {
                         WSIconButton(
                             id: "pin.copy",
                             systemImage: "doc.on.doc",
@@ -942,7 +947,7 @@ private struct PinHoverBarView: View {
                         )
                     }
 
-                    WSGlassGroup(isDarkOverlay: false, isCircle: true) {
+                    WSGlassGroup(isDarkOverlay: darkGlass, isCircle: true) {
                         WSIconButton(
                             id: "pin.close",
                             systemImage: "xmark",
