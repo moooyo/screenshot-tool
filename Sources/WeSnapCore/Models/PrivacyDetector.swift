@@ -155,6 +155,26 @@ public final class PrivacyDetector: @unchecked Sendable {
             }
             if !suppressed { kept.append(cand) }
         }
-        return kept
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(origW), height: CGFloat(origH))
+        return kept.map { reg in
+            var padded = reg
+            padded.rect = Self.paddedRect(reg.rect, category: reg.category, imageBounds: bounds)
+            return padded
+        }
+    }
+
+    /// Expands a tight model bounding box slightly after NMS so anti-aliased edges and glyph strokes never leak.
+    public static func paddedRect(_ rect: CGRect, category: PrivacyCategory, imageBounds: CGRect) -> CGRect {
+        let padX: CGFloat
+        let padY: CGFloat
+        switch category {
+        case .avatar, .face:
+            padX = min(10, max(3, rect.width * 0.04))
+            padY = min(10, max(3, rect.height * 0.04))
+        case .nickname, .codeOrID, .chatText:
+            padX = min(14, max(4, rect.width * 0.06))
+            padY = min(10, max(3, rect.height * 0.10))
+        }
+        return rect.insetBy(dx: -padX, dy: -padY).intersection(imageBounds)
     }
 }

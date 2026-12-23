@@ -598,4 +598,20 @@ struct WeSnapCoreTests {
             #expect(r.privacyCategory != nil)
         }
     }
+
+    @Test("PrivacyDetector.paddedRect expands boxes proportionally and clamps to image bounds")
+    func testPrivacyDetectorPaddedRect() {
+        let bounds = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let avatar = CGRect(x: 40, y: 40, width: 80, height: 80)
+        let paddedAvatar = PrivacyDetector.paddedRect(avatar, category: .avatar, imageBounds: bounds)
+        #expect(paddedAvatar.minX < avatar.minX && paddedAvatar.maxX > avatar.maxX)
+        #expect(paddedAvatar.minY < avatar.minY && paddedAvatar.maxY > avatar.maxY)
+        #expect(paddedAvatar.width - avatar.width >= 6)
+
+        // Text-like box near top-left edge clamps cleanly to (0, 0)
+        let edgeNick = CGRect(x: 2, y: 1, width: 120, height: 32)
+        let paddedNick = PrivacyDetector.paddedRect(edgeNick, category: .nickname, imageBounds: bounds)
+        #expect(paddedNick.minX == 0 && paddedNick.minY == 0)
+        #expect(paddedNick.maxX > edgeNick.maxX && paddedNick.maxY > edgeNick.maxY)
+    }
 }
