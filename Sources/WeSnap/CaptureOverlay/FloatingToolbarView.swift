@@ -127,7 +127,7 @@ struct CaptureHUDView: View {
                     )
                     sizeBadge(rect: r, ownerPrefix: prefix)
                         .offset(x: badgeOrigin.x, y: badgeOrigin.y)
-                        .animation(WSTheme.springAnimation, value: badgeOrigin)
+                        .animation(WSTheme.reduceMotion ? nil : .easeOut(duration: 0.15), value: badgeOrigin)
                         .allowsHitTesting(false)
                 }
 

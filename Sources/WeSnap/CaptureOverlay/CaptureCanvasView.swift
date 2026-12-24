@@ -451,13 +451,11 @@ final class CaptureCanvasView: NSView, NSTextViewDelegate {
         let fromPath = shapeLayer.presentation()?.path ?? shapeLayer.path
         shapeLayer.path = newPath
         guard let fromPath else { return }
-        let anim = CASpringAnimation(keyPath: "path")
+        let anim = CABasicAnimation(keyPath: "path")
         anim.fromValue = fromPath
         anim.toValue = newPath
-        anim.mass = 1.0
-        anim.stiffness = 380
-        anim.damping = 30
-        anim.duration = 0.26
+        anim.duration = 0.15
+        anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
         shapeLayer.add(anim, forKey: "snapGlide")
     }
 
@@ -465,22 +463,16 @@ final class CaptureCanvasView: NSView, NSTextViewDelegate {
         let p = CGMutablePath()
         p.addRect(bounds)
         if let r = hole, r.width >= 2, r.height >= 2 {
-            let cr = min(radius, min(r.width, r.height) / 2)
-            if cr > 0.5 {
-                p.addPath(CGPath(roundedRect: r, cornerWidth: cr, cornerHeight: cr, transform: nil))
-            } else {
-                p.addRect(r)
-            }
+            // Keep consistent rounded-rect path topology even for 0pt-radius windows so path interpolation never glitches.
+            let cr = max(0.01, min(radius, min(r.width, r.height) / 2))
+            p.addPath(CGPath(roundedRect: r, cornerWidth: cr, cornerHeight: cr, transform: nil))
         }
         return p
     }
 
     private func makeBorderPath(rect: CGRect, radius: CGFloat) -> CGPath {
-        let cr = min(radius, min(rect.width, rect.height) / 2)
-        if cr > 0.5 {
-            return CGPath(roundedRect: rect, cornerWidth: cr, cornerHeight: cr, transform: nil)
-        }
-        return CGPath(rect: rect, transform: nil)
+        let cr = max(0.01, min(radius, min(rect.width, rect.height) / 2))
+        return CGPath(roundedRect: rect, cornerWidth: cr, cornerHeight: cr, transform: nil)
     }
 
     /// Four rounded corner brackets centered 3pt outside the selection (02-capture.md).
